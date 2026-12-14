@@ -1,0 +1,29 @@
+Spool for macOS
+
+Catalog and poster data
+Cinemeta / Stremio · https://www.stremio.com/
+MetaHub artwork · https://images.metahub.space/
+Internet Archive · https://archive.org/
+Torrentio source index · https://torrentio.strem.fun/
+Artwork and information remain with their respective owners.
+
+Open films
+Big Buck Bunny © 2008 Blender Foundation · https://peach.blender.org/
+Sintel © 2010 Blender Foundation · https://durian.blender.org/
+Tears of Steel © 2012 Blender Foundation · https://mango.blender.org/
+Creative Commons Attribution 3.0 · https://creativecommons.org/licenses/by/3.0/
+Public source links from W3C, WebTorrent and Internet Archive. No movies are bundled.
+
+Downloads
+TorBox · https://api-docs.torbox.app/docs
+
+Playback
+MPVKit 1.1.1, LGPL build · https://github.com/mpvkit/MPVKit/tree/1.1.1
+mpv · https://github.com/mpv-player/mpv
+FFmpeg · https://ffmpeg.org/
+The corresponding source, patches and build scripts for the binary dependencies are linked
+from MPVKit's Package.swift and its Sources/BuildScripts directory. See also
+https://github.com/mpvkit and https://github.com/mpvkit/MPVKit/blob/1.1.1/README.md.
+The source project accompanying this local build can be rebuilt and relinked with
+modified versions of the libraries using Swift Package Manager. See the included
+LGPL and GPL license texts. Third-party libraries retain their own licenses.

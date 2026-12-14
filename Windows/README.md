@@ -1,0 +1,94 @@
+# Spool for Windows
+
+Search for movies and TV shows, send a download to TorBox, save the files to your PC and watch them offline. The app includes .NET and a LibVLC player with support for MP4, MKV, WebM, AVI and other video formats.
+
+## Install
+
+| Your Windows PC | Installer | Portable ZIP |
+| --- | --- | --- |
+| 64-bit Intel or AMD | Spool-Setup-x64.exe | Spool-Windows-x64.zip |
+| Arm64, including Snapdragon | Spool-Setup-arm64.exe | Spool-Windows-arm64.zip |
+
+Use Windows 10 22H2 or Windows 11. Find the processor type in **Settings → System → About → System type**. These builds are unsigned, so Windows may show an unknown-publisher warning. Compare the SHA-256 hash against the supplied checksums to verify the file you downloaded.
+
+- **Installer** — Run the installer for your processor, then open Spool from the Start menu. Setup installs to `%LOCALAPPDATA%\Programs\Spool` for the current user and offers Spool in **Open with** for videos and torrents. Your default apps stay the same.
+- **Portable** — Extract the entire ZIP to a folder before opening `Spool.exe`. Keep the DLLs and the `libvlc` folder together with the executable. This version runs without an installer. It uses the same Windows profile data as the installed app.
+- To update, close Spool first. To uninstall, use **Settings → Apps → Installed apps → Spool**. Uninstalling removes the saved TorBox key from this Windows profile. Your downloaded videos, library and preferences remain on the PC.
+
+## Start watching
+
+1. Choose **TorBox → Connect account** in the lower left. Select **Sign in with TorBox** and approve the displayed code in your browser. Alternatively, choose **Use an API key instead**. Sign in separately on each PC. You can use the same TorBox account as on your Mac.
+2. For a download already available on TorBox, open **Downloads → TorBox**. Choose **Save to PC** or **Choose files**. Select the episodes and subtitle files you want, then click **Save to PC**.
+3. For something new, press **Ctrl+K**, find a title and choose a season and episode when needed. Filter by quality or TorBox cache status. Click **Download**, review the source and click **Add to TorBox**. With auto-save enabled, Spool saves the matching video when ready. If more than one file matches, choose the files in Downloads.
+4. Watch local progress in **Downloads → To PC**. Open **On This PC** to play a completed video. Spool remembers your playback position. **Video options → Remove from library** keeps the original on disk.
+
+You can also use **Add link** for a magnet, a BitTorrent hash, an HTTPS torrent URL or an HTTP or HTTPS file link. Use **Ctrl+O** or drop a .torrent file or local videos onto the window. Only download media you have permission to use.
+
+To try a public download without TorBox, search for **Big Buck Bunny**, choose the 2008 movie and select **Download** on the W3C source. Choose **Save directly to PC** for the 249 MB MP4. Spool also supports direct downloads of public Internet Archive videos.
+
+## Playback and shortcuts
+
+| Key | Action |
+| --- | --- |
+| Ctrl+K or Ctrl+F | Search |
+| Ctrl+L | Add a link |
+| Ctrl+O | Open videos or a torrent |
+| Ctrl+1 through Ctrl+6 | Discover, Movies, TV Shows, Watchlist, Downloads, On This PC |
+| Ctrl+, | Settings |
+| Alt+Left | Back |
+| Space | Play or pause |
+| Left or Right | Seek 10 seconds |
+| Up or Down | Adjust player volume |
+| M | Mute or unmute |
+| F or double-click | Toggle full screen |
+| Esc | Exit full screen, close the player or dismiss a dialog |
+
+Use the speech-bubble control to switch audio tracks or subtitles, turn subtitles off or load a subtitle file. Use the speed control for 0.5× through 2× playback. If you have sound but no picture, enable **Settings → Playback → Use software decoding and video output**, then reopen the video.
+
+## Transfers and privacy
+
+- The default download folder is **Videos → Spool**. Change it in Settings for future transfers. Spool runs up to two local transfers at a time while open. It resumes interrupted transfers on launch when possible. Paused transfers wait for **Resume**. Cancel removes only the partial file. Spool has no command to delete downloads from your TorBox account.
+- For a failed TorBox download, choose **Downloads → To PC → Check link**. Spool requests a fresh signed link and verifies its file size with a one-byte range request. The job stays paused after verification. Choose **Resume** to save it, or **Retry** to immediately request a new link and start copying.
+- A signed URL may contain your login token. The app keeps it in memory and checks every TorBox file URL and redirect against [TorBox’s published CDN domains](https://support.torbox.app/en/articles/13181686-accessing-torbox-with-nextdns). File requests use HTTPS. If a download address is blocked, check your TorBox CDN selection.
+- The TorBox key is encrypted with [Windows data protection](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata) for the current Windows user in `%LOCALAPPDATA%\Spool\TorBox.bin`. Other programs running as that user may be able to decrypt it. **Settings → Disconnect** removes this key and pauses TorBox transfers. Reconnect the same account to resume them.
+- `%LOCALAPPDATA%\Spool\Library.json` contains the watchlist, local paths, queue, download folder and playback positions. The app caches public artwork in the nearby Artwork folder. Preferences, local videos and progress stay on this PC. No Mac login or Mac library is included.
+- Searches go to Cinemeta and Internet Archive. Public title and episode IDs go to Torrentio. Images come from MetaHub and Internet Archive. When signed in, TorBox receives torrent hashes for cache checks and sources you submit. Availability varies by source, region and TorBox plan.
+- See the [TorBox authentication](https://api-docs.torbox.app/docs/authentication), [torrent](https://api-docs.torbox.app/docs/torrents) and [web download](https://api-docs.torbox.app/docs/web-downloads) documentation and the included [acknowledgements](Spool/Notices/Acknowledgements.txt).
+
+## Build from source
+
+From the Windows source directory, use the .NET 10 SDK, Python 3.10 or newer and NSIS 3.13 with `makensis` on PATH. The dependencies are pinned in the project lock files. The same commands work from PowerShell or a cross-build host with the tools installed. Use `python3` where needed.
+
+```powershell
+dotnet run --project Tests -c Release
+python build.py
+```
+
+The packaging command builds both architectures in a temporary folder, checks native PE architectures and content, generates the per-user installers and portable ZIPs, verifies extracted files against the originals and creates a source ZIP and SHA-256 manifest in the sibling `dist` folder. Use `--arch x64` or `--arch arm64` to build one architecture, or `--portable-only` to skip NSIS.
+
+For a single self-contained app folder without packaging, run the following command.
+
+```powershell
+dotnet publish Spool -c Release -r win-x64 --self-contained true -p:RestoreLockedMode=true -o ..\dist\Spool-x64
+```
+
+## Verification
+
+The default console tests use local HTTP fixtures. When run on Windows they also test credential encryption and deletion with a temporary profile directory. Run the optional public provider tests with the following commands.
+
+```powershell
+dotnet run --project Tests -c Release -- --live
+dotnet run --project Tests -c Release -- --cdn
+```
+
+The live check uses public listings, a W3C sample video and a TorBox sign-in code left unapproved. The CDN check downloads a public 100 MiB TorBox test file and resumes a half copy, using about 150 MiB of traffic. Neither test uses your account.
+
+The separate `Smoke` project checks the actual windows with a temporary library, audio explicitly disabled and no saved user account. Its `cloud` mode uses a simulated TorBox service. The `series` check selects a TV episode and saves a public W3C trailer without playing it. `all` exercises public browsing and muted video playback. Use the [W3C trailer](https://media.w3.org/2010/05/bunny/trailer.mp4) and the [IETF Matroska fixture](https://github.com/ietf-wg-cellar/matroska-test-files/blob/master/test_files/test5.mkv) as `trailer.mp4` and `test5.mkv` in a samples folder.
+
+```powershell
+dotnet run --project Smoke -c Release -r win-x64 -- ..\window-results ..\samples all
+dotnet run --project Smoke -c Release -r win-x64 -- ..\cloud-results ..\samples cloud
+dotnet run --project Smoke -c Release -r win-x64 -- ..\series-results ..\samples series
+```
+
+Add `--foreground` to include a visible full-screen check. Audio output stays disabled in the test runner.

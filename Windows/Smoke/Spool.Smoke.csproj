@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ApplicationManifest>../Spool/app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../Tests/MockTorBox.cs" Link="MockTorBox.cs" />
+    <ProjectReference Include="../Spool/Spool.csproj" />
+  </ItemGroup>
+</Project>

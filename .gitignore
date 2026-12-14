@@ -1,0 +1,20 @@
+.build/
+.swiftpm/
+.DS_Store
+dist/
+*.xcuserstate
+xcuserdata/
+
+.windows-build/
+Windows/**/obj/
+Windows/**/bin/
+Windows/.vs/
+
+# Local credentials, library state and unfinished downloads
+.env
+.env.*
+!.env.example
+TorBox.bin
+Library.json
+.spool-*.part
+__pycache__/

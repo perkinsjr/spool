@@ -1,0 +1,376 @@
+import Foundation
+import Testing
+@testable import Spool
+
+private struct Reply: Sendable {
+    var code = 200
+    var headers = ["Content-Type":"application/json"]
+    var data: Data
+
+    init(_ text: String, code: Int = 200, headers: [String:String]? = nil) {
+        self.data = Data(text.utf8)
+        self.code = code
+        if let headers { self.headers = headers }
+        self.headers["Content-Length"] = "\(data.count)"
+    }
+}
+
+/// Only used in the serialized suite below. No request in these tests reaches the network.
+private final class MockProtocol: URLProtocol, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest, String) throws -> Reply
+    nonisolated(unsafe) static var handle: Handler?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        do {
+            var data = request.httpBody ?? Data()
+            if let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&buffer, maxLength: buffer.count)
+                    if count <= 0 { break }
+                    data.append(contentsOf: buffer.prefix(count))
+                }
+            }
+            let handler = try #require(Self.handle)
+            let reply = try handler(request, String(decoding: data, as: UTF8.self))
+            let response = HTTPURLResponse(url: request.url!, statusCode: reply.code, httpVersion: "HTTP/1.1", headerFields: reply.headers)!
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: reply.data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+    override func stopLoading() {}
+
+    static func config() -> URLSessionConfiguration {
+        let c = HTTP.configuration()
+        c.protocolClasses = [MockProtocol.self]
+        return c
+    }
+}
+
+private let testKey = "not-a-real-token+&"
+private let testHash = String(repeating: "b", count: 40)
+private let cloudJSON = #"{"id":7,"name":"Film","size":6,"created_at":"2026","progress":1,"download_state":"uploading","download_speed":0,"download_present":true,"download_finished":true,"files":[{"id":0,"name":"Film/Film.mkv","size":6}]}"#
+
+private func ok(_ data: String) -> Reply {
+    Reply(#"{"success":true,"error":null,"data":\#(data)}"#)
+}
+
+private func api() -> TorBox {
+    let session = URLSession(configuration: MockProtocol.config())
+    return TorBox(session: session, publicSession: session)
+}
+
+private func tempFolder() throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SpoolTests-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder
+}
+
+@Suite(.serialized) struct HTTPTests {
+    /// Exercise the app model, real TorBox client, transfer delegate and library together.
+    /// Only the HTTP responses and credential store are substituted.
+    @Test @MainActor func connectedTransferToDisk() async throws {
+        let folder = try tempFolder()
+        let credential = MemoryKey()
+        let model = AppModel(service: api(), credentials: credential,
+                             fileDownload: FileDownload(configuration: { MockProtocol.config() }),
+                             store: LibraryStore(directory: folder))
+        model.state.folder = folder
+        defer {
+            model.disconnect()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        MockProtocol.handle = { request, _ in
+            let url = try #require(request.url)
+            if url.host == "store-001.enam.tb-cdn.io" {
+                #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+                #expect(url.scheme == "https")
+                #expect(url.query == "signature=expiring&token=\(testKey.asComponent)")
+                return Reply("abcdef", headers: ["Content-Type": "video/x-matroska"])
+            }
+            #expect(url.host == "api.torbox.app")
+            switch url.lastPathComponent {
+            case "me": return ok(#"{"id":23}"#)
+            case "createtorrent": return ok(#"{"torrent_id":7}"#)
+            case "createwebdownload": return ok(#"{"webdownload_id":7}"#)
+            case "mylist": return ok("[\(cloudJSON)]")
+            case "myitem": return ok(cloudJSON)
+            case "requestdl": return ok(#""https://store-001.enam.tb-cdn.io/file?signature=expiring&token=\#(testKey.asComponent)""#)
+            default: throw SpoolError("Unexpected call")
+            }
+        }
+        try await model.connect(testKey)
+        #expect(credential.read() == testKey)
+        let sources: [SourceInput] = [.magnet("magnet:?xt=urn:btih:\(testHash)"),
+                                      .direct(URL(string: "https://source.example/redirect?token=private")!)]
+        for (index, input) in sources.enumerated() {
+            let release = Release(input: input, name: "Example film")
+            try await model.submit(Submission(release: release, selection: Selection()), automatic: true)
+            let deadline = Date(timeIntervalSinceNow: 3)
+            while model.state.movies.count <= index && Date() < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+                if !model.refreshing && !model.pending.isEmpty { await model.refreshCloud() }
+            }
+            #expect(model.state.movies.count == index + 1)
+        }
+        let library = try model.store.load()
+        #expect(library.pending.isEmpty && library.transfers.isEmpty)
+        #expect(Set(library.movies.compactMap(\.origin?.item.kind)) == Set(CloudKind.allCases))
+        #expect(Set(library.movies.map(\.path.lastPathComponent)) == ["Film.mkv", "Film (2).mkv"])
+        for movie in library.movies { #expect(try Data(contentsOf: movie.path) == Data("abcdef".utf8)) }
+        let serialized = try String(contentsOf: model.store.file, encoding: .utf8)
+        for secret in [testKey, testKey.asComponent, "tb-cdn", "signature=expiring", "token=private", testHash] {
+            #expect(!serialized.contains(secret))
+        }
+    }
+
+    @Test func rateLimitingRespectsRetryAfter() async throws {
+        let service = api()
+        MockProtocol.handle = { _, _ in
+            Reply(#"{"success":false,"error":"RATE_LIMIT_EXCEEDED"}"#, code: 429, headers: ["Retry-After":"30"])
+        }
+        await #expect(throws: BoxError.self) { try await service.account(testKey) }
+        MockProtocol.handle = { _, _ in
+            Issue.record("Another request was sent during the rate limit")
+            return ok(#"{"id":23}"#)
+        }
+        do {
+            _ = try await service.account(testKey)
+            Issue.record("The rate limit was ignored")
+        } catch let error as BoxError {
+            #expect(error.status == 429 && (1...30).contains(error.delay))
+        }
+    }
+
+    @Test func torBoxContract() async throws {
+        MockProtocol.handle = { request, body in
+            let url = try #require(request.url)
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            #expect(url.host == "api.torbox.app")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(testKey)")
+            #expect(!url.absoluteString.contains(testKey.asComponent))
+            switch url.path {
+            case "/v1/api/user/me": return ok(#"{"id":23,"email":"viewer@example.org"}"#)
+            case "/v1/api/torrents/createtorrent":
+                #expect(request.httpMethod == "POST")
+                #expect(request.value(forHTTPHeaderField: "Content-Type")?.hasPrefix("multipart/form-data; boundary=") == true)
+                #expect(body.contains("name=\"magnet\"\r\n\r\nmagnet:?xt=urn:btih:\(testHash)\r\n"))
+                #expect(body.contains("name=\"allow_zip\"\r\n\r\nfalse\r\n"))
+                return ok(#"{"torrent_id":7}"#)
+            case "/v1/api/webdl/createwebdownload":
+                #expect(request.httpMethod == "POST")
+                #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/x-www-form-urlencoded")
+                #expect(body == "link=https%3A%2F%2Fexample.org%2Ffilm.mp4%3Fa%3D1%2B2%26b%3D3")
+                return ok(#"{"webdownload_id":8}"#)
+            case "/v1/api/torrents/checkcached":
+                #expect(query.contains(URLQueryItem(name: "format", value: "list")))
+                return ok("[{\"hash\":\"\(testHash)\"}]")
+            case "/v1/api/torrents/myitem":
+                #expect(query.contains(URLQueryItem(name: "id", value: "7")))
+                return ok(cloudJSON)
+            case "/v1/api/webdl/mylist":
+                #expect(query.contains(URLQueryItem(name: "bypass_cache", value: "true")))
+                return ok("[\(cloudJSON)]")
+            default: throw SpoolError("Unexpected path")
+            }
+        }
+        let service = api()
+        let user = try await service.account(testKey)
+        #expect(user.id == 23)
+        let torrent = try await service.add(.magnet("magnet:?xt=urn:btih:\(testHash)"), key: testKey)
+        #expect(torrent == CloudID(kind: .torrent, number: 7))
+        let web = try await service.add(.direct(URL(string:"https://example.org/film.mp4?a=1+2&b=3")!), key: testKey)
+        #expect(web == CloudID(kind: .web, number: 8))
+        let hits = try await service.cached([testHash], key: testKey)
+        #expect(hits == [testHash])
+        let result = try await service.item(torrent, key: testKey)
+        #expect(result.ready)
+        #expect(result.files.first?.leaf == "Film.mkv")
+        let page = try await service.page(.web, offset: 0, limit: 100, key: testKey)
+        #expect(page.first?.id == CloudID(kind: .web, number: 7))
+    }
+
+    @Test func deviceAuthorization() async throws {
+        MockProtocol.handle = { request, body in
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            if request.url?.lastPathComponent == "start" {
+                #expect(request.url?.query == "app=Spool")
+                return ok(#"{"device_code":"one-time","code":"123456","expires_in":600,"interval":5,"verification_url_complete":"https://torbox.app/oauth/device?code=123456"}"#)
+            }
+            #expect(body.contains(#""device_code":"one-time""#))
+            return Reply(#"{"success":false,"error":"DEVICE_CODE_NOT_USED","data":null}"#, code: 400)
+        }
+        let service = api()
+        let grant = try await service.startDevice()
+        #expect(grant.url?.host == "torbox.app")
+        #expect(try await service.redeemDevice(grant) == nil)
+        MockProtocol.handle = { _,_ in ok(#"{"access_token":"mock-key","token_type":"Bearer"}"#) }
+        #expect(try await service.redeemDevice(grant) == "mock-key")
+    }
+
+    @Test func torrentFile() async throws {
+        MockProtocol.handle = { request, body in
+            if request.url?.host == "source.example" {
+                #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+                return Reply("d4:infod4:name1:aee")
+            }
+            #expect(body.contains("name=\"file\"; filename=\"media.torrent\"\r\nContent-Type: application/x-bittorrent\r\n\r\nd4:infod4:name1:aee\r\n"))
+            return ok(#"{"torrent_id":9}"#)
+        }
+        let service = api()
+        let created = try await service.add(.torrent(URL(string: "https://source.example/t.torrent")!), key: testKey)
+        #expect(created.number == 9)
+    }
+
+    @Test func downloadLink() async throws {
+        MockProtocol.handle = { request, _ in
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            let url = try #require(request.url)
+            let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
+            #expect(query.contains(URLQueryItem(name: "token", value: testKey)))
+            #expect(query.contains(URLQueryItem(name: "file_id", value: "0")))
+            let parameter = url.path.contains("webdl") ? "web_id" : "torrent_id"
+            #expect(query.contains(URLQueryItem(name: parameter, value: "3")))
+            return ok(#""https://nexus.erth.tb-cdn.earth/temporary""#)
+        }
+        for kind in CloudKind.allCases {
+            let id = RemoteFileID(user: 1, item: CloudID(kind: kind, number: 3), file: 0)
+            #expect(try await api().link(id, key: testKey).host == "nexus.erth.tb-cdn.earth")
+        }
+    }
+
+    @Test func signedLinksOnTorBoxOnly() async throws {
+        let file = RemoteFileID(user: 1, item: CloudID(kind: .torrent, number: 3), file: 0)
+        let key = "test-only-example"
+        let tail = "/dl/\(key)/example%2Ffile?token=\(key)&s=%2B%3D%26+%2F&v=1&v=2"
+        for suffix in ["torbox.app", "tb-cdn.cx", "tb-cdn.io", "tb-cdn.pw", "tb-cdn.sh", "tb-cdn.st", "tb-cdn.to", "tb-cdn.earth"] {
+            let signed = "https://store-001.enam.\(suffix)\(tail)"
+            MockProtocol.handle = { _,_ in ok("\"\(signed)\"") }
+            #expect(try await api().link(file, key: key).absoluteString == signed)
+        }
+        let secure = try TorBoxFileLink.resolve("  http://download.torbox.app:80\(tail)\r\n")
+        #expect(secure.absoluteString == "https://download.torbox.app\(tail)")
+        for target in ["https://not-torbox.app", "https://other.invalid", "https://tb-cdn.to.bad.invalid",
+                       "https://store.tb-cdn.io@outside.invalid", "https://user:pass@store.tb-cdn.cx",
+                       "https://127.0.0.1", "https://store.tb-cdn.st:8443", "file:///tmp", "ftp://store.tb-cdn.io",
+                       "https://store..tb-cdn.earth", "https://outside.invalid%2F.store.torbox.app"] {
+            MockProtocol.handle = { _,_ in ok("\"\(target)\(tail)\"") }
+            do {
+                _ = try await api().link(file, key: key)
+                Issue.record("Unexpected download destination accepted")
+            } catch let error as SpoolError {
+                #expect(!error.message.contains(key))
+                #expect(!error.message.contains(target))
+            }
+        }
+    }
+
+    @Test func fileRedirectsProtectTorBoxLinks() throws {
+        var request = URLRequest(url: URL(string: "https://store-02.wnam.tb-cdn.sh/transfer")!)
+        for header in ["Authorization", "Cookie", "Referer", "Proxy-Authorization"] {
+            request.setValue("fixture", forHTTPHeaderField: header)
+        }
+        request.setValue("bytes=250-", forHTTPHeaderField: "Range")
+        let next = try #require(FileDownload.redirected(request, torBox: true))
+        #expect(next.value(forHTTPHeaderField: "Range") == "bytes=250-")
+        for header in ["Authorization", "Cookie", "Referer", "Proxy-Authorization"] {
+            #expect(next.value(forHTTPHeaderField: header) == nil)
+        }
+        for value in ["https://cdn.example.com/file?signature=keep-private", "http://store.tb-cdn.io/file",
+                      "https://evil.invalid/?url=torbox.app", "https://user@store.tb-cdn.cx/file"] {
+            request.url = URL(string: value)
+            #expect(FileDownload.redirected(request, torBox: true) == nil)
+        }
+        request.url = URL(string: "https://ia.example.org/file.mp4")
+        #expect(FileDownload.redirected(request, torBox: false)?.url == request.url)
+    }
+
+    @Test @MainActor func failedLinkCanBeVerifiedWithoutSavingOrRestarting() async throws {
+        let folder = try tempFolder()
+        let receiver = FileDownload(configuration: { MockProtocol.config() })
+        let model = AppModel(service: api(), credentials: MemoryKey(), fileDownload: receiver, store: LibraryStore(directory: folder))
+        defer {
+            model.disconnect()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let origin = RemoteFileID(user: 23, item: CloudID(kind: .torrent, number: 7), file: 0)
+        let transfer = Transfer(origin: origin, filename: "Film.mkv", expectedSize: 21_270_484_415, folder: folder,
+                                selection: Selection(), phase: .failed, problem: "Previous link failure")
+        model.state.transfers = [transfer]
+        try Data("partial".utf8).write(to: transfer.temporary)
+        MockProtocol.handle = { request, _ in
+            switch request.url?.lastPathComponent {
+            case "me": return ok(#"{"id":23}"#)
+            case "mylist": return ok("[]")
+            case "requestdl": return ok(#""https://store.enam.tb-cdn.io/clip?token=\#(testKey.asComponent)""#)
+            case "clip":
+                #expect(request.value(forHTTPHeaderField: "Range") == "bytes=0-0")
+                #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+                return Reply("a", code: 206, headers:["Content-Range": "bytes 0-0/21270484415", "Content-Type": "video/x-matroska"])
+            default: throw SpoolError("Unexpected call")
+            }
+        }
+        try await model.connect(testKey)
+        try await model.checkLink(transfer)
+        #expect(model.state.transfers.first?.phase == .paused)
+        #expect(model.state.transfers.first?.problem == nil)
+        #expect(model.running.isEmpty)
+        #expect(try Data(contentsOf: transfer.temporary) == Data("partial".utf8))
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent(transfer.filename).path))
+        let url = URL(string: "https://store.enam.tb-cdn.io/clip")!
+        await #expect(throws: SpoolError.self) { try await receiver.checkTorBoxFile(url, expectedSize: 8) }
+    }
+
+    @Test func errorsDoNotLeakTokens() async throws {
+        MockProtocol.handle = { _,_ in Reply(#"{"success":false,"error":"BAD_TOKEN","detail":"\#(testKey)"}"#, code: 401) }
+        do {
+            _ = try await api().account(testKey)
+            Issue.record("Invalid key accepted")
+        } catch {
+            #expect(!HTTP.friendly(error).contains(testKey))
+            #expect((error as? BoxError)?.status == 401)
+        }
+    }
+
+    @Test func resumptionAndFilenameCollision() async throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let transfer = Transfer(filename: "../Film.mkv", expectedSize: 6, folder: folder, selection: Selection())
+        let other = folder.appendingPathComponent("Film.mkv")
+        try Data("old".utf8).write(to: other)
+        try Data("abc".utf8).write(to: transfer.temporary)
+        MockProtocol.handle = { request, _ in
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            #expect(request.value(forHTTPHeaderField: "Range") == "bytes=3-")
+            return Reply("def", code: 206, headers:["Content-Range":"bytes 3-5/6", "Content-Type":"video/x-matroska"])
+        }
+        let receiver = FileDownload(configuration: { MockProtocol.config() })
+        let saved = try await receiver.fetch(URL(string:"https://cdn.example/temporary")!, transfer: transfer) { _ in }
+        #expect(saved.lastPathComponent == "Film (2).mkv")
+        #expect(try Data(contentsOf: saved) == Data("abcdef".utf8))
+        #expect(try Data(contentsOf: other) == Data("old".utf8))
+        #expect(!FileManager.default.fileExists(atPath: transfer.temporary.path))
+    }
+
+    @Test func badFileResponses() async throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let transfer = Transfer(filename:"Film.mkv", expectedSize: 6, folder: folder, selection: Selection())
+        let receiver = FileDownload(configuration: { MockProtocol.config() })
+        for reply in [Reply("failed",code:403), Reply("a",headers:["Content-Type":"video/mp4"]),
+                      Reply("def",code:206,headers:["Content-Range":"bytes 3-5/6"]),
+                      Reply("<html>",headers:["Content-Type":"text/html"])] {
+            MockProtocol.handle = { _,_ in reply }
+            await #expect(throws: SpoolError.self) {
+                try await receiver.fetch(URL(string:"https://cdn.example/file")!, transfer: transfer) { _ in }
+            }
+            #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("Film.mkv").path))
+        }
+    }
+}

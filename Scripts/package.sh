@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+./Scripts/build.sh
+stage="$(mktemp -d "$PWD/.build/package-XXXXXX")"
+trap 'rm -rf "$stage"' EXIT
+
+ditto -c -k --sequesterRsrc --keepParent dist/Spool.app "$stage/Spool-macOS-arm64.zip"
+ditto -x -k "$stage/Spool-macOS-arm64.zip" "$stage/unpacked"
+codesign --verify --deep --strict --verbose=2 "$stage/unpacked/Spool.app"
+cmp dist/Spool.app/Contents/MacOS/Spool "$stage/unpacked/Spool.app/Contents/MacOS/Spool"
+
+mkdir "$stage/Spool"
+cp -R Package.swift Package.resolved README.md .gitignore Resources Scripts Sources Tests "$stage/Spool/"
+(
+    cd "$stage"
+    COPYFILE_DISABLE=1 /usr/bin/zip -qr Spool-source.zip Spool -x '*/.DS_Store'
+    /usr/bin/unzip -tq Spool-source.zip
+)
+mv "$stage/Spool-source.zip" "$stage/Spool-macOS-arm64.zip" dist/
+(
+    cd dist
+    shasum -a 256 Spool-macOS-arm64.zip Spool-source.zip > SHA256SUMS
+    shasum -a 256 -c SHA256SUMS
+)

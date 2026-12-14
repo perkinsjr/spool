@@ -1,0 +1,43 @@
+Spool for Windows
+
+Search and artwork
+Cinemeta / Stremio · https://www.stremio.com/
+MetaHub · https://images.metahub.space/
+Internet Archive · https://archive.org/
+Torrentio · https://torrentio.strem.fun/
+Artwork and metadata belong to their respective owners.
+
+Downloads
+TorBox · https://api-docs.torbox.app/docs
+
+Open films
+Big Buck Bunny © 2008 Blender Foundation · https://peach.blender.org/
+Sintel © 2010 Blender Foundation · https://durian.blender.org/
+Tears of Steel © 2012 Blender Foundation · https://mango.blender.org/
+Creative Commons Attribution 3.0 · https://creativecommons.org/licenses/by/3.0/
+Public links use W3C, Internet Archive and WebTorrent. No media is bundled.
+
+Runtime and display
+.NET · https://github.com/dotnet/runtime
+Avalonia 11.3.23 · https://github.com/AvaloniaUI/Avalonia/tree/11.3.23
+Inter · https://github.com/rsms/inter
+SkiaSharp and HarfBuzzSharp · https://github.com/mono/SkiaSharp
+ANGLE · https://chromium.googlesource.com/angle/angle/
+MicroCom · https://github.com/kekekeks/MicroCom
+Tmds.DBus · https://github.com/tmds/Tmds.DBus
+Their notices and licenses accompany this file.
+
+Playback
+LibVLCSharp and LibVLCSharp.Avalonia 3.10.2
+https://code.videolan.org/videolan/LibVLCSharp/-/tree/3.10.2
+VideoLAN.LibVLC.Windows 3.0.24
+https://code.videolan.org/videolan/libvlc-nuget
+https://download.videolan.org/pub/videolan/vlc/3.0.24/
+https://code.videolan.org/videolan/vlc/-/tree/3.0.24
+LibVLC and LibVLCSharp are separate, dynamically loaded libraries under
+LGPL 2.1 or later. Their license texts are included alongside this file.
+The Windows source package includes the build instructions and package versions.
+You can replace the managed wrappers, native libraries and plugins, or rebuild
+Spool with modified versions. The plugins and codecs retain their own licenses.
+See the VideoLAN release and source tree, including contrib/src, for sources
+and build scripts. See the FFmpeg project at https://ffmpeg.org/ as well.

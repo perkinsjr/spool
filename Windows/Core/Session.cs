@@ -1,0 +1,265 @@
+namespace Spool;
+
+// Construct and invoke on the UI thread. The services perform network and file I/O off that context.
+public sealed partial class Session(Network network, LibraryStore store, ICredentials credentials)
+{
+    public readonly Library Library = store.Load();
+    public readonly TorBox Box = new(network);
+    public readonly Catalog Catalog = new(network);
+    private readonly Downloader download = new(network);
+    private string? key;
+    private int generation;
+    private int pages = 1;
+    private bool closing;
+    private readonly CancellationTokenSource lifetime = new();
+    public Account? Account { get; private set; }
+    public string? AccountIssue { get; private set; }
+    public bool Connecting { get; private set; }
+    public bool Refreshing { get; private set; }
+    public bool More { get; private set; }
+    public string? CloudIssue { get; private set; }
+    public IReadOnlyList<CloudItem> Items { get; private set; } = [];
+    public IEnumerable<Transfer> Jobs => Library.Transfers.Where(t => t.Origin == null || t.Origin.User == Account?.Id);
+    public IEnumerable<Pending> Tracked => Library.Pending.Where(t => t.User == Account?.Id);
+    public int Active => Jobs.Count(t => t.IsActive) + Tracked.Count(p => p.Automatic);
+    public event Action? Changed;
+    public event Action<string>? Notification;
+    public event Action<Transfer>? ProgressChanged;
+
+    public void Save(bool notify = true)
+    {
+        try { store.Save(Library); }
+        catch { Notification?.Invoke("Spool couldn’t save your library. Check your application data folder and disk space."); }
+        if (notify && !closing) Changed?.Invoke();
+    }
+    public void Bookmark(Film film)
+    {
+        if (Library.Watchlist.RemoveAll(f => f.Key == film.Key) == 0) Library.Watchlist.Insert(0,film);
+        Save();
+    }
+    public async Task Start()
+    {
+        if (store.Warning != null) Notification?.Invoke(store.Warning);
+        Pump();
+        try
+        {
+            var token = credentials.Load();
+            if (token != null) await Connect(token,lifetime.Token,restore:true);
+        }
+        catch (Exception ex)
+        {
+            AccountIssue = ex is UserError or HttpRequestException or OperationCanceledException ? UserError.Explain(ex)
+                : "Spool couldn’t open the saved TorBox key. Reconnect this account.";
+            Changed?.Invoke();
+        }
+    }
+    public async Task Connect(string token, CancellationToken ct, bool restore = false)
+    {
+        if (Connecting) throw new UserError("A sign-in is already in progress.");
+        Connecting = true;
+        Changed?.Invoke();
+        int current = generation;
+        try
+        {
+            token = token.Trim();
+            var profile = await Box.Verify(token,ct);
+            ct.ThrowIfCancellationRequested();
+            if (current != generation || closing) return;
+            if (!restore)
+            {
+                try { credentials.Save(token); }
+                catch { throw new UserError("Windows couldn’t protect your TorBox login. Check your Windows profile and try again."); }
+            }
+            ClearAccount();
+            Account = profile;
+            key = token;
+            Pump();
+            _ = Refresh();
+        }
+        finally { Connecting = false; Changed?.Invoke(); }
+    }
+    public void Disconnect()
+    {
+        credentials.Forget();
+        ClearAccount();
+        Save();
+    }
+    private void ClearAccount()
+    {
+        generation++;
+        if (Account != null)
+            foreach (var t in Jobs.Where(t => t.Origin != null && t.IsActive).ToArray()) PauseInternal(t);
+        key = null;
+        Account = null;
+        Items = [];
+        pages = 1;
+        More = Refreshing = false;
+        CloudIssue = AccountIssue = null;
+    }
+    private void Expire(Exception error, int current)
+    {
+        if (current != generation || error is not BoxError { Status:401 }) return;
+        ClearAccount();
+        AccountIssue = error.Message;
+        Save();
+        Notification?.Invoke(error.Message);
+    }
+    public async Task<HashSet<string>> Cached(IEnumerable<Release> releases, CancellationToken ct)
+    {
+        if (key == null) return [];
+        var current = generation;
+        try
+        {
+            var result = await Box.Cached(releases.Select(r => r.Input.Hash).OfType<string>(),key,ct);
+            return current == generation ? result : [];
+        }
+        catch (Exception ex) { Expire(ex,current); throw; }
+    }
+    public async Task Add(Release release, Selection selection, bool automatic)
+    {
+        if (Account == null || key == null) throw new UserError("Connect your TorBox account to add this download.");
+        int current = generation;
+        var user = Account.Id;
+        CloudId id;
+        try { id = await Box.Add(release.Input,key,lifetime.Token); }
+        catch (Exception ex) { Expire(ex,current); throw; }
+        if (current != generation || closing) return;
+        string name = selection.Film != null ? selection.DisplayName : release.Name;
+        var pending = new Pending(user,id,name,selection,automatic,DateTimeOffset.UtcNow);
+        Library.Pending.RemoveAll(p => p.User == user && p.Item == id && p.Selection.Episode?.Code == selection.Episode?.Code);
+        Library.Pending.Insert(0,pending);
+        if (Items.All(i => i.Id != id)) Items = [new CloudItem(id,name,false,[]),.. Items];
+        Save();
+        await Refresh();
+    }
+    public void StopTracking(CloudId id)
+    {
+        Library.Pending.RemoveAll(p => p.Item == id && p.User == Account?.Id);
+        Save();
+    }
+
+    private async Task<(CloudKind Kind,List<CloudItem> Items,Exception? Error)> LoadPages(CloudKind kind, string token, int count)
+    {
+        List<CloudItem> list = [];
+        try
+        {
+            for (int page=0; page<count; page++)
+            {
+                var batch = await Box.Page(kind, page*100,token,lifetime.Token);
+                list.AddRange(batch);
+                if (batch.Length < 100) break;
+            }
+            return (kind,list,null);
+        }
+        catch (Exception ex) { return (kind,list,ex); }
+    }
+    public async Task Refresh(bool older = false)
+    {
+        if (Refreshing || Account == null || key == null || closing) return;
+        int current = generation;
+        string token = key;
+        Refreshing = true;
+        if (older) pages++;
+        Changed?.Invoke();
+        try
+        {
+            var results = await Task.WhenAll(LoadPages(CloudKind.Torrent,token,pages),LoadPages(CloudKind.Web,token,pages));
+            if (current != generation || closing) return;
+            Dictionary<CloudId,CloudItem> fetched = [];
+            string? problem = null;
+            More = false;
+            foreach (var result in results)
+            {
+                if (result.Error != null)
+                {
+                    Expire(result.Error,current);
+                    if (current != generation) return;
+                    problem ??= UserError.Explain(result.Error);
+                    foreach (var item in Items.Where(i => i.Id.Kind == result.Kind)) fetched[item.Id] = item;
+                }
+                foreach (var item in result.Items) fetched[item.Id] = item;
+                More |= result.Items.Count >= pages * 100;
+            }
+            foreach (var p in Tracked.DistinctBy(p => p.Item).ToArray())
+            {
+                if (fetched.ContainsKey(p.Item)) continue;
+                try { fetched[p.Item] = await Box.Item(p.Item,token,lifetime.Token); }
+                catch (BoxError ex) when (ex.Status == 404)
+                {
+                    var state = (DateTimeOffset.UtcNow - p.Submitted).TotalSeconds < 60 ? "Preparing" : "Not found on TorBox";
+                    fetched[p.Item] = new(p.Item,p.Name,false,[],State:state);
+                }
+                catch (Exception ex)
+                {
+                    Expire(ex,current);
+                    problem ??= UserError.Explain(ex);
+                    fetched[p.Item] = Items.FirstOrDefault(i => i.Id == p.Item) ?? new(p.Item,p.Name,false,[]);
+                }
+                if (current != generation || closing) return;
+            }
+            var ids = Tracked.Select(p => p.Item).ToHashSet();
+            Items = fetched.Values.OrderByDescending(i => ids.Contains(i.Id)).ThenByDescending(i => i.Created).ThenByDescending(i => i.Id.Number).ToArray();
+            CloudIssue = problem;
+            bool changed = false;
+            foreach (var p in Tracked.Where(p => p.Automatic).ToArray())
+            {
+                if (!fetched.TryGetValue(p.Item,out var item) || (!item.Ready && !item.Stopped)) continue;
+                changed = true;
+                if (item.Match(p.Selection) is {} file)
+                {
+                    Enqueue(item,file,p.Selection);
+                    Library.Pending.Remove(p);
+                }
+                else
+                {
+                    Library.Pending[Library.Pending.IndexOf(p)] = p with { Automatic = false };
+                    Notification?.Invoke(item.Stopped ? "A TorBox download stopped. Check Downloads." : $"Choose files for {p.Name} in Downloads.");
+                }
+            }
+            if (changed) { Save(false); Pump(); }
+        }
+        finally
+        {
+            if (current == generation) { Refreshing = false; Changed?.Invoke(); }
+        }
+    }
+
+    public Movie? Saved(CloudItem item, CloudFile file) => Account == null ? null :
+        Library.Movies.FirstOrDefault(m => m.Origin == new RemoteFile(Account.Id,item.Id,file.Id) && File.Exists(m.Path));
+    public bool Queued(CloudItem item, CloudFile file) => Account != null && Jobs.Any(t => t.Origin == new RemoteFile(Account.Id,item.Id,file.Id));
+    private void Enqueue(CloudItem item, CloudFile file, Selection selection)
+    {
+        if (Account == null || !item.Ready || !file.Savable || !item.Files.Contains(file) || Queued(item,file) || Saved(item,file) != null) return;
+        Library.Transfers.Add(new() { Origin = new(Account.Id,item.Id,file.Id), Filename = file.Filename, Size = file.Size,
+            Total = file.Size, Folder = Library.Folder, Selection = selection });
+    }
+    public void SaveFiles(CloudItem item, CloudFile[] files)
+    {
+        if (!item.Ready || files.Length == 0 || Account == null || !Items.Any(i => i.Id == item.Id && i.Ready)) return;
+        var records = Tracked.Where(p => p.Item == item.Id).ToArray();
+        foreach (var file in files)
+        {
+            var found = Episode.Parse(file.Name);
+            var choice = records.FirstOrDefault(p => p.Selection.Episode?.Code == found?.Code)?.Selection ??
+                         records.FirstOrDefault()?.Selection ?? new Selection();
+            if (found != null && choice.Film?.Kind == Kind.Series) choice = choice with { Episode = found };
+            else if (files.Count(f => f.Playable) > 1) choice = new();
+            Enqueue(item,file,choice);
+        }
+        StopTracking(item.Id);
+        Pump();
+    }
+
+    public void SavePublic(Release release, Selection selection)
+    {
+        if (!release.Input.PublicVideo) throw new UserError("Send this link to TorBox to download it.");
+        var uri = new Uri(release.Input.Value);
+        if (Library.Transfers.Any(t => t.PublicSource == uri)) throw new UserError("This video is already in Downloads.");
+        var filename = Media.Clean(release.Filename ?? uri.LocalPath);
+        if (!Media.Video(filename)) throw new UserError("Choose a video file.");
+        Library.Transfers.Add(new() { PublicSource = uri, Filename = filename, Folder = Library.Folder, Size = release.Bytes,
+            Total = release.Bytes, Selection = selection });
+        Save();
+        Pump();
+    }
+}
