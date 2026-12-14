@@ -173,6 +173,10 @@ internal sealed partial class MainWindow
         var selectEpisode = Options(available,Array.FindIndex(available,e => e.Code == current.Code),n => Select(available[n]),"Episode");
         selectEpisode.HorizontalAlignment = HorizontalAlignment.Stretch;
         selectEpisode.HorizontalContentAlignment=HorizontalAlignment.Left;
-        return Columns("Auto,*,Auto",12,selectSeason,selectEpisode,Btn("Enter manually",() => { manualEpisode=true; Redraw(); },style:"ghost",tint:Dim));
+        var seasonDownload = new Season(detail!,current.Season);
+        var download = Btn("Download season",() => DownloadSeason(seasonDownload),"download","primary");
+        var manual = Btn("Enter manually",() => { manualEpisode=true; Redraw(); },style:"ghost",tint:Dim);
+        return Usable >= 700 ? Columns("Auto,*,Auto,Auto",10,selectSeason,selectEpisode,manual,download)
+            : Stack(9,Columns("Auto,*,Auto",10,selectSeason,selectEpisode,download),manual.StartAt());
     }
 }

@@ -18,7 +18,7 @@ private actor FixtureCloud: CloudService {
     func startDevice() throws -> DeviceGrant { throw SpoolError("No browser sign-in in this test.") }
     func redeemDevice(_ grant: DeviceGrant) -> String? { nil }
     func account(_ key: String) -> Account { Account(id: key.hasSuffix("2") ? 202 : 101, email: nil) }
-    func add(_ source: SourceInput, key: String) -> CloudID {
+    func add(_ source: SourceInput, key: String, cachedOnly: Bool) -> CloudID {
         let id = CloudID(kind: { if case .direct = source { return .web }; return .torrent }(), number: 50)
         if !items.contains(where: { $0.id == id }) {
             items.append(CloudItem(id: id, name: "Pending", progress: 0.4, state: "downloading"))

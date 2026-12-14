@@ -156,6 +156,11 @@ struct DetailsView: View {
                 GlyphButton(symbol: "chevron.right", help: "Next episode", solid: true) {
                     if currentIndex + 1 < seasonEpisodes.count { episode = seasonEpisodes[currentIndex + 1] }
                 }.disabled(currentIndex + 1 >= seasonEpisodes.count)
+                Button {
+                    model.panel = .season(Season(details, number: currentSeason))
+                } label: {
+                    Label("Download season", systemImage: "arrow.down.to.line")
+                }.buttonStyle(ActionStyle(.primary, compact: true)).fixedSize()
             }.plate(padding: 13)
         } else if details != nil || detailProblem != nil {
             HStack(spacing: 18) {

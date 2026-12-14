@@ -87,8 +87,9 @@ public sealed class Catalog(Network network)
         string name = text.Split('\n')[0].Trim();
         if (name == "") name = filename == "" ? "Torrent" : filename;
         var provider = Capture(@"⚙️?\s*([^\n]+)");
+        var quality = new[] { item.Text("name"),filename,name }.Select(Release.QualityOf).FirstOrDefault(q => q != "") ?? "";
         return new(Source.Parse(hash),name,provider == "" ? "Torrentio" : provider,filename,
-            Release.QualityOf(item.Text("name") + " " + name),Size: Capture(@"💾\s*([0-9.,]+\s*[kmgt]i?b)"),
+            quality,Size: Capture(@"💾\s*([0-9.,]+\s*[kmgt]i?b)"),
             Seeds:int.TryParse(Capture(@"👤\s*([0-9]+)"),out var n) ? n : null);
     }
 

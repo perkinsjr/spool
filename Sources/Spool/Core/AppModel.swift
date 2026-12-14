@@ -27,11 +27,13 @@ struct Submission {
 enum Panel: Identifiable {
     case connect
     case add(Submission?)
+    case season(Season)
     case files(CloudID)
     var id: String {
         switch self {
         case .connect: "connect"
         case .add: "add"
+        case .season: "season"
         case .files: "files"
         }
     }

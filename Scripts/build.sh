@@ -20,6 +20,9 @@ cp Resources/GPL-3.0.txt "$app/Contents/Resources/"
 install -m 755 "$products/Spool" "$app/Contents/MacOS/Spool"
 if [[ "$config" == "debug" ]]; then
   /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier app.spool.mac.debug' "$app/Contents/Info.plist"
+else
+  # Keep local source paths from debug symbols out of the distributed executable.
+  xcrun strip -S "$app/Contents/MacOS/Spool"
 fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --force --sign - --timestamp=none "$app"

@@ -94,7 +94,7 @@ internal sealed partial class MainWindow
             IsEnabled=!Program.CompatibilityRuntime,Foreground=Soft };
         software.IsCheckedChanged += (_,_) => { State.SoftwareVideo=software.IsChecked == true; session.Save(false); };
         var video=Stack(8,Txt("Playback",16,Ink,SemiBold),software,Copy("Try this if a video has sound but no picture. The change applies the next time you open a video.",Dim));
-        var about=Stack(11,Txt("Spool for Windows  ·  1.0.1",16,Ink,SemiBold),
+        var about=Stack(11,Txt("Spool for Windows  ·  1.1.0",16,Ink,SemiBold),
             Copy("Search uses Cinemeta and Internet Archive. Opening a title queries Torrentio. When connected, Spool checks torrent hashes with TorBox. Only download media you have permission to use.",Dim),
             Row(10,Btn("Keyboard shortcuts",Shortcuts,"pc"),Btn("Acknowledgements",Notices,"file","ghost",Soft)));
         return Stack(18,Heading("Settings"),Box(access,Tile,21,13,Rim),Box(storage,Tile,21,13,Rim),Box(video,Tile,21,13,Rim),Box(about,Tile,21,13,Rim));

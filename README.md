@@ -18,6 +18,15 @@ Already have files on TorBox? Go straight to **Downloads → TorBox**. Use **Sav
 
 To try the app without signing in, search for **Big Buck Bunny**, open the 2008 movie, and click **Download** on the **W3C** source. Choose **Save directly to Mac** for the 249 MB MP4. You can also open an existing video with **⌘O**, drag it into the window, or choose Spool from Finder’s **Open With** menu.
 
+## Download a whole season
+
+1. Open a TV show, select a season and click **Download season**. Connect TorBox if prompted.
+2. Choose **4K**, **1080p**, **720p** or **480p**. Each quality shows the number of available episodes. Spool skips episodes already saved or in Downloads and lists any missing matches before you confirm.
+3. **Cached only** starts on every time. Leave it on to require a [cached TorBox source](https://api-docs.torbox.app/operations/create_torrent) at your chosen quality. Turn it off for this batch to allow uncached sources for gaps. Spool still prefers cached copies and keeps the same quality.
+4. Check the episode count and confirm. Leave **Save to this Mac when ready** on to queue the matching videos in **Downloads → To Mac**. Turn it off to keep the downloads on TorBox for later.
+
+Spool adds a shared season pack once and saves the matching episodes individually. If a file is ambiguous, use **Downloads → TorBox → Choose files**. **Stop** finishes the current request and leaves earlier additions in place. To fill gaps later, open **Download season** again.
+
 ## Sources and storage
 
 - **Add link** accepts a magnet, a BitTorrent info hash, an HTTPS torrent URL, a local `.torrent` file, or a direct HTTP or HTTPS file link. TorBox handles torrent transfers and web downloads. Spool can also save supported public W3C and Internet Archive video links directly.

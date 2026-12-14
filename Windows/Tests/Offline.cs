@@ -64,6 +64,8 @@ internal static class Offline
         Console.WriteLine("PASS  Media, filename, episode and URL policies");
         await Cloud(folder);
         Console.WriteLine("PASS  TorBox authentication, creates, cache, torrent and web file contracts");
+        await SeasonChecks(Path.Combine(folder,"season"));
+        Console.WriteLine("PASS  Season scan, cached packs, opt-in, duplicate prevention, cancellation and local saving");
         await TransferChecks(folder);
         Console.WriteLine("PASS  Redirects, signed tokens, link checks, sizes and resume");
         await Queue(Path.Combine(folder,"queue"));
@@ -175,6 +177,77 @@ internal static class Offline
         using var restart=new Network(new Handler(_ => new(HttpStatusCode.OK) { Content=new ByteArrayContent(fixture.Video) }));
         File.WriteAllText(t.Partial,"old data");
         Check(File.ReadAllBytes(await new Downloader(restart).Save(link,t,null,default)).SequenceEqual(fixture.Video),"Server ignored range");
+    }
+
+    private static async Task SeasonChecks(string folder)
+    {
+        var store = new LibraryStore(folder);
+        store.Save(new Library { Folder=folder });
+        var stub = new SeasonFixture { DelayMs=10 };
+        using var network = new Network(stub);
+        var session = new Session(network,store,new Memory());
+        await session.Connect(Token,default);
+        await Until(() => !session.Refreshing,"Initial season refresh");
+        var detail = await session.Catalog.Details(new Film("tt123",Kind.Series,"Fixture"),default);
+        var season = new Season(detail,1);
+        Check(season.Episodes.Length==6 && season.Episodes.All(e => e.Season==1),"Only one season");
+        var first = new Selection(season.Title,season.Episodes[0],"First.mp4");
+        var second = new Selection(season.Title,season.Episodes[1],"Second.mp4");
+        var pack = new CloudItem(new(CloudKind.Torrent,1),"Unlabelled",true,[new(1,"First.mp4",45)]);
+        Check(pack.Match(first,[first,second])?.Id == 1 && pack.Match(second,[first,second]) == null &&
+            pack.Match(first,[first,second with { Filename="FIRST.MP4" }]) == null,"Require unambiguous episode filenames");
+        session.Library.Transfers.Add(new Transfer { Origin=new(55,new(CloudKind.Torrent,90),0),Filename="Fifth.mp4",
+            Folder=folder,Selection=new(season.Title,new(1,5)),Phase=Phase.Paused });
+        var scan = await session.ScanSeason(season,default,_ => {});
+        Check(stub.Lookups.Order().SequenceEqual(new[] { "tt123:1:1","tt123:1:2","tt123:1:3","tt123:1:4","tt123:1:6" }),
+            "Skip existing and other seasons");
+        Check(stub.Peak is > 1 and <= 4,"Bounded parallel lookups");
+        var plan = scan.Plan("1080p");
+        Check(scan.Available("1080p",true)==2 && scan.Available("1080p",false)==3,"Per-quality episode counts");
+        var ids=season.Episodes.Select(e => e.Code).ToHashSet();
+        Check(plan.CachedOnly && plan.Count==2 && plan.Groups(ids,[]).Count==1,"One create per cached pack");
+        Check(plan.Rows.Select(r => r.Status).SequenceEqual(new[] { SeasonStatus.Cached, SeasonStatus.Cached,
+            SeasonStatus.NotCached,SeasonStatus.Failed,SeasonStatus.Existing,SeasonStatus.Unavailable }),"Report missing episodes");
+        Check(scan.Plan("720p").Count==1 && scan.Plan("4K").Count==0,"Exact quality, no fallback");
+        var mixed = scan.Plan("1080p",cachedOnly:false);
+        Check(mixed.Count==3 && mixed.Groups(ids,[]).Count==2 && mixed.Rows[1].Status==SeasonStatus.Cached &&
+              mixed.Rows[2].Status==SeasonStatus.Uncached,"Prefer cache even with opt-in");
+        Check(stub.Creates.IsEmpty,"Preview is read-only");
+        stub.Expired=true;
+        await Throws(() => session.AddSeason(plan,true,_ => {}),"Expired cache rejected");
+        Check(stub.Creates.Count==2 && stub.Creates.Last().Contains(SeasonFixture.Single) &&
+            stub.Creates.All(form => form.Contains("add_only_if_cached") && form.Contains("true") &&
+                !form.Contains("as_queued") && !form.Contains(SeasonFixture.Cold)) && !session.Tracked.Any(),
+            "No uncached retry or queue bypass");
+        stub.Creates.Clear();
+        stub.Expired=false;
+        Check(await session.AddSeason(mixed,true,_ => {},() => true)==0 && stub.Creates.IsEmpty,"Stop before sending");
+        Check(await session.AddSeason(plan,true,_ => {})==2,"Queue both episodes");
+        await Until(() => session.Library.Movies.Count==2 && !session.Refreshing,"Both episodes copied locally");
+        Check(stub.Box.MagnetAdds==1 && stub.Box.LinksIssued==2 && session.Library.Movies.Select(m => m.Selection.Episode?.Number)
+              .Order().SequenceEqual(new int?[] { 1,2 }),"No extras, duplicate adds or lost episode selections");
+        Check(await session.AddSeason(plan,true,_ => {})==0,"Replaying a plan skips local copies");
+        Check(await session.AddSeason(mixed,false,_ => {})==1,"Only add the newly allowed episode");
+        await Until(() => !session.Refreshing,"Opt-in refresh");
+        Check(stub.Creates.Last().Contains(SeasonFixture.Cold) && !stub.Creates.Last().Contains("add_only_if_cached") &&
+            session.Tracked.Single() is { Automatic:false,Selection.Episode.Number:3 },"Uncached requires explicit opt-in");
+        Check(store.Load().Pending.Count==1 && !File.ReadAllText(store.FilePath).Contains(MockTorBox.Hash),"Persist choices without magnets");
+        stub.ExistingPack=true;
+        session.Library.Movies.Clear();
+        await session.Refresh();
+        Check(await session.AddSeason(plan,false,_ => {})==2 && stub.Creates.Count==2,"Reuse a ready pack in the connected account");
+        session.StopTracking(new(CloudKind.Torrent,42));
+        stub.FailCache=true;
+        await Throws(() => session.ScanSeason(season,default,_ => {}),"Cache failure cannot allow uncached downloads");
+        using var cancel = new CancellationTokenSource();
+        cancel.Cancel();
+        try { await session.ScanSeason(season,cancel.Token,_ => {}); throw new Exception("Scan was not canceled"); }
+        catch (OperationCanceledException) { }
+        session.Disconnect();
+        await session.Connect(MockTorBox.Other,default);
+        await Throws(() => session.AddSeason(plan,true,_ => {}),"Do not submit after changing accounts");
+        Check(stub.Creates.Count==2 && stub.Box.Errors.IsEmpty,"No unexpected creates or token leakage");
+        await session.Shutdown();
     }
 
     private static async Task Queue(string folder)

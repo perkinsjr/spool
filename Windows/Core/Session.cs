@@ -124,13 +124,17 @@ public sealed partial class Session(Network network, LibraryStore store, ICreden
         try { id = await Box.Add(release.Input,key,lifetime.Token); }
         catch (Exception ex) { Expire(ex,current); throw; }
         if (current != generation || closing) return;
-        string name = selection.Film != null ? selection.DisplayName : release.Name;
-        var pending = new Pending(user,id,name,selection,automatic,DateTimeOffset.UtcNow);
-        Library.Pending.RemoveAll(p => p.User == user && p.Item == id && p.Selection.Episode?.Code == selection.Episode?.Code);
-        Library.Pending.Insert(0,pending);
-        if (Items.All(i => i.Id != id)) Items = [new CloudItem(id,name,false,[]),.. Items];
-        Save();
+        Track(user,id,release,[selection],automatic);
         await Refresh();
+    }
+    private void Track(long user, CloudId id, Release release, Selection[] selections, bool automatic)
+    {
+        var codes = selections.Select(s => s.Episode?.Code).ToHashSet();
+        Library.Pending.RemoveAll(p => p.User == user && p.Item == id && codes.Contains(p.Selection.Episode?.Code));
+        Library.Pending.InsertRange(0,selections.Select(s => new Pending(user,id,
+            s.Film != null ? s.DisplayName : release.Name,s,automatic,DateTimeOffset.UtcNow)));
+        if (Items.All(i => i.Id != id)) Items = [new CloudItem(id,release.Name,false,[],TorrentHash:release.Input.Hash),.. Items];
+        Save();
     }
     public void StopTracking(CloudId id)
     {
@@ -201,11 +205,12 @@ public sealed partial class Session(Network network, LibraryStore store, ICreden
             Items = fetched.Values.OrderByDescending(i => ids.Contains(i.Id)).ThenByDescending(i => i.Created).ThenByDescending(i => i.Id.Number).ToArray();
             CloudIssue = problem;
             bool changed = false;
+            var selections = Tracked.GroupBy(p => p.Item).ToDictionary(g => g.Key,g => g.Select(p => p.Selection).ToArray());
             foreach (var p in Tracked.Where(p => p.Automatic).ToArray())
             {
                 if (!fetched.TryGetValue(p.Item,out var item) || (!item.Ready && !item.Stopped)) continue;
                 changed = true;
-                if (item.Match(p.Selection) is {} file)
+                if (item.Match(p.Selection,selections[p.Item]) is {} file)
                 {
                     Enqueue(item,file,p.Selection);
                     Library.Pending.Remove(p);

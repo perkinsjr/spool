@@ -68,6 +68,7 @@ struct MainView: View {
                 switch panel {
                 case .connect: ConnectPanel()
                 case .add(let submission): AddPanel(submission: submission)
+                case .season(let season): SeasonPanel(season: season)
                 case .files(let id): FilesPanel(id: id)
                 }
             }.environment(model).preferredColorScheme(.dark).tint(.orangeRed)

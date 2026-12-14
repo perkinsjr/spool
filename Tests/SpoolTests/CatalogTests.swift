@@ -31,7 +31,21 @@ import Testing
     #expect(release.size == "3.1 GB")
     #expect(release.provider == "Archive")
     #expect(release.filename == "film.mkv")
+    #expect(Catalog.parseRelease(["infoHash":hash,"name":"1080p","title":"From a 4K scan"])?.quality == "1080p")
+    #expect(Catalog.parseRelease(["infoHash":hash,"behaviorHints":["filename":"Video.2160p.mkv"]])?.quality == "4K")
     #expect(Catalog.parseRelease(["url":"https://bad.invalid","title":"bogus"]) == nil)
+}
+
+@Test func seasonPackRequiresDistinctVideoMatches() {
+    let first = Selection(episode: Episode(season: 1, number: 1, name: "First"), filename: "First.mkv")
+    let second = Selection(episode: Episode(season: 1, number: 2, name: "Second"), filename: "Second.mkv")
+    var pack = CloudItem(id: CloudID(kind: .torrent, number: 12), name: "Collection", available: true,
+                         files: [CloudFile(id: 4, name: "unlabelled.mkv", size: 10)])
+    #expect(pack.automaticFile(for: first, among: [first, second]) == nil)
+    pack.files = [CloudFile(id: 7, name: "folder/First.mkv", size: 20)]
+    #expect(pack.automaticFile(for: first, among: [first, second])?.id == 7)
+    #expect(pack.automaticFile(for: second, among: [first, second]) == nil)
+    #expect(pack.automaticFile(for: first, among: [first, Selection(episode: second.episode, filename: "FIRST.MKV")]) == nil)
 }
 
 @Test func episodeSelection() {

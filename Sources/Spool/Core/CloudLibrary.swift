@@ -30,24 +30,32 @@ extension AppModel {
         defer { isAdding = false }
         let id = generation
         let cloudID: CloudID
-        do { cloudID = try await service.add(submission.release.input, key: key) }
+        do { cloudID = try await service.add(submission.release.input, key: key, cachedOnly: false) }
         catch let error as BoxError {
             if id == generation { expireSession(error) }
             throw error
         }
         guard id == generation else { return }
-        let entry = PendingSave(user: user, item: cloudID, selection: submission.selection, automatic: automatic,
-                                name: submission.selection.displayName ?? submission.release.name)
-        state.pending.removeAll { $0.user == user && $0.item == cloudID && $0.selection == entry.selection }
-        state.pending.insert(entry, at: 0)
-        if !cloud.contains(where: { $0.id == cloudID }) {
-            cloud.insert(CloudItem(id: cloudID, name: entry.name), at: 0)
-        }
-        save()
+        track([submission], item: cloudID, user: user, automatic: automatic)
         panel = nil
         showingTransfers = false
         navigate(.downloads)
         toast(automatic ? "Added to TorBox. Spool will save the video when it’s ready." : "Added to TorBox")
+    }
+
+    func track(_ submissions: [Submission], item: CloudID, user: Int64, automatic: Bool) {
+        guard let first = submissions.first else { return }
+        let entries = submissions.map {
+            PendingSave(user: user, item: item, selection: $0.selection, automatic: automatic,
+                        name: $0.selection.displayName ?? $0.release.name)
+        }
+        let selections = Set(entries.map(\.selection))
+        state.pending.removeAll { $0.user == user && $0.item == item && selections.contains($0.selection) }
+        state.pending.insert(contentsOf: entries, at: 0)
+        if !cloud.contains(where: { $0.id == item }) {
+            cloud.insert(CloudItem(id: item, name: first.release.name, torrentHash: first.release.input.hash), at: 0)
+        }
+        save()
     }
 
     func refreshCloud() async {
@@ -91,7 +99,8 @@ extension AppModel {
         }
         guard current == generation, !Task.isCancelled else { return }
         // A newly submitted download may not be visible on the paged list yet.
-        for track in pending where fetched[track.item] == nil {
+        var checked = Set<CloudID>()
+        for track in pending where fetched[track.item] == nil && checked.insert(track.item).inserted {
             do { fetched[track.item] = try await service.item(track.item, key: key) }
             catch {
                 guard current == generation else { return }
@@ -119,6 +128,7 @@ extension AppModel {
         cloudProblem = problems.first
         hasMore = more
         var updated = false
+        let selections = Dictionary(grouping: pending, by: \.item).mapValues { $0.map(\.selection) }
         for track in pending where track.automatic {
             guard let item = fetched[track.item] else { continue }
             if item.stopped, let index = state.pending.firstIndex(where: { $0.id == track.id }) {
@@ -128,7 +138,7 @@ extension AppModel {
                 continue
             }
             guard item.ready else { continue }
-            if let file = item.automaticFile(for: track.selection) {
+            if let file = item.automaticFile(for: track.selection, among: selections[track.item] ?? []) {
                 enqueue(item: item, file: file, selection: track.selection)
                 state.pending.removeAll { $0.id == track.id }
                 updated = true

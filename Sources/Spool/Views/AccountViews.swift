@@ -205,7 +205,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 11) {
                         HStack(spacing: 9) {
                             BrandMark().frame(width: 22, height: 22)
-                            Text("Spool 1.0.1").font(.headline)
+                            Text("Spool 1.1.0").font(.headline)
                         }
                         Text("Search uses Cinemeta and Internet Archive. Opening a title looks up torrent sources on Torrentio using its public ID. TorBox handles cloud downloads. Local playback uses mpv.")
                         Text("Only download media you’re authorized to use. Spool keeps your watchlist, playback history, and queue on this Mac.")

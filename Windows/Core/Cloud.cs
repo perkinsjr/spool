@@ -16,7 +16,8 @@ public record CloudFile(long Id, string Name, long Size, bool Infected = false)
 }
 
 public sealed record CloudItem(CloudId Id, string Name, bool Available, CloudFile[] Files,
-    long Size = 0, string Created = "", double Progress = 0, long Speed = 0, string State = "Preparing", bool Restricted = false)
+    long Size = 0, string Created = "", double Progress = 0, long Speed = 0, string State = "Preparing", bool Restricted = false,
+    string? TorrentHash = null)
 {
     public bool Ready => Available && !Restricted && Files.Length > 0;
     public bool Stopped => Restricted || (!Ready && State.Trim().ToLowerInvariant() is
@@ -24,14 +25,18 @@ public sealed record CloudItem(CloudId Id, string Name, bool Available, CloudFil
     public string Status => Restricted ? "Restricted by TorBox" : Ready ? "Ready" : Available && !Stopped ? "Processing files"
         : State.Length == 0 ? "Preparing" : char.ToUpperInvariant(State[0]) + State[1..].Replace('_',' ');
 
-    public CloudFile? Match(Selection selection)
+    public CloudFile? Match(Selection selection, Selection[]? selections = null)
     {
         if (!Ready) return null;
         var valid = Files.Where(f => f.Playable && !f.Extra).ToArray();
-        if (selection.Episode != null && valid.Any(f => Episode.Parse(f.Name) != null))
-            valid = valid.Where(f => Episode.Parse(f.Name)?.Code == selection.Episode.Code).ToArray();
-        if (valid.Length == 1) return valid[0];
+        bool labelled = selection.Episode != null && valid.Any(f => Episode.Parse(f.Name) != null);
+        if (labelled)
+            valid = valid.Where(f => Episode.Parse(f.Name)?.Code == selection.Episode!.Code).ToArray();
+        bool pack = !labelled && selection.Episode != null && selections?.Length > 1;
+        if (!pack && valid.Length == 1) return valid[0];
         if (string.IsNullOrWhiteSpace(selection.Filename)) return null;
+        if (pack && selections!.Count(s => s.Filename != null &&
+            string.Equals(Media.Leaf(s.Filename),Media.Leaf(selection.Filename),StringComparison.OrdinalIgnoreCase)) != 1) return null;
         var named = valid.Where(f => string.Equals(Media.Leaf(f.Name),Media.Leaf(selection.Filename),StringComparison.OrdinalIgnoreCase)).ToArray();
         return named.Length == 1 ? named[0] : null;
     }
@@ -45,7 +50,8 @@ public sealed record CloudItem(CloudId Id, string Name, bool Available, CloudFil
         return new(id,raw.Text("name",$"{kind} {id.Number}"),raw.Flag("download_present") ??
             (raw.Flag("cached") == true || raw.Flag("download_finished") == true),files,raw.Number("size") ?? 0,
             raw.Text("created_at"),Math.Clamp(raw.Real("progress"),0,1),(long)Math.Clamp(raw.Real("download_speed"),0,1e15),
-            raw.Text("download_state","Preparing"),raw.Flag("airlocked") == true);
+            raw.Text("download_state","Preparing"),raw.Flag("airlocked") == true,
+            kind == CloudKind.Torrent ? raw.Text("hash").ToLowerInvariant() : null);
     }
 }
 

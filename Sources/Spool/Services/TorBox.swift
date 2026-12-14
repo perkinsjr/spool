@@ -96,7 +96,7 @@ protocol CloudService: Sendable {
     func startDevice() async throws -> DeviceGrant
     func redeemDevice(_ grant: DeviceGrant) async throws -> String?
     func account(_ key: String) async throws -> Account
-    func add(_ source: SourceInput, key: String) async throws -> CloudID
+    func add(_ source: SourceInput, key: String, cachedOnly: Bool) async throws -> CloudID
     func page(_ kind: CloudKind, offset: Int, limit: Int, key: String) async throws -> [CloudItem]
     func item(_ id: CloudID, key: String) async throws -> CloudItem
     func cached(_ hashes: [String], key: String) async throws -> Set<String>
@@ -171,8 +171,9 @@ actor TorBox: CloudService {
         try await request("user/me", key: key, query: [("settings","false"),("download_stats","false"),("referral","false")])
     }
 
-    func add(_ source: SourceInput, key: String) async throws -> CloudID {
+    func add(_ source: SourceInput, key: String, cachedOnly: Bool = false) async throws -> CloudID {
         if case .direct(let url) = source {
+            guard !cachedOnly else { throw SpoolError("Choose a cached torrent.") }
             guard url.isWebLink else { throw SpoolError("This web link is invalid.") }
             let body = Data("link=\(url.absoluteString.asComponent)".utf8)
             let response: Created = try await request("webdl/createwebdownload", key: key, body: body,
@@ -214,6 +215,8 @@ actor TorBox: CloudService {
         case .direct: throw SpoolError("Invalid torrent.")
         }
         addPart("allow_zip\"", Data("false".utf8))
+        // checkcached can be stale. Enforce the user's choice on the create request too.
+        if cachedOnly { addPart("add_only_if_cached\"", Data("true".utf8)) }
         body.append(Data("--\(boundary)--\r\n".utf8))
         let created: Created = try await request("torrents/createtorrent", key: key, body: body,
                                                  type: "multipart/form-data; boundary=\(boundary)")

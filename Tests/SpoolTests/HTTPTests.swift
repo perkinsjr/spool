@@ -374,3 +374,192 @@ private func tempFolder() throws -> URL {
         }
     }
 }
+
+private final class SeasonCalls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requests = [String]()
+    func add(_ request: String) { lock.withLock { requests.append(request) } }
+    var all: [String] { lock.withLock { requests } }
+}
+
+extension HTTPTests {
+    @MainActor @Test func seasonPackToDiskAndUncachedOptIn() async throws {
+        let folder = try tempFolder()
+        let model = AppModel(catalog: Catalog(session: URLSession(configuration: MockProtocol.config())),
+                             service: api(), credentials: MemoryKey(),
+                             fileDownload: FileDownload(configuration: { MockProtocol.config() }),
+                             store: LibraryStore(directory: folder))
+        model.state.folder = folder
+        defer {
+            model.disconnect()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let title = Title(id: "tt123", kind: .series, name: "Fixture")
+        let episodes = (1...6).map { Episode(season: 2, number: $0, name: "Episode \($0)") }
+        let season = Season(TitleDetails(title: title, episodes: episodes.reversed() + [
+            episodes[0], Episode(season: 0, number: 1, name: "Special"), Episode(season: 1, number: 1, name: "Other")
+        ]), number: 2)
+        #expect(season.episodes == episodes)
+        let calls = SeasonCalls()
+        let other = String(repeating: "c", count: 40)
+        let low = String(repeating: "d", count: 40)
+        let cold = String(repeating: "e", count: 40)
+        let pack = #"""
+        {"id":77,"name":"Season 2","hash":"\#(testHash)","download_present":true,"files":[
+          {"id":3,"name":"Fixture.S01E01.mkv","size":6},
+          {"id":4,"name":"Fixture.S02E01.sample.mp4","size":6},
+          {"id":5,"name":"Fixture.S02E01.mkv","size":6},
+          {"id":6,"name":"Fixture.S02E02.mkv","size":6},
+          {"id":7,"name":"Fixture.S02E03.mkv","size":6}]}
+        """#
+        MockProtocol.handle = { request, body in
+            let url = try #require(request.url)
+            if url.host == "torrentio.strem.fun" {
+                #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+                let path = url.deletingPathExtension().lastPathComponent
+                calls.add(path)
+                let number = try #require(path.split(separator: ":").last.flatMap { Int($0) })
+                func stream(_ hash: String, _ quality: String, _ seeds: Int = 1) -> String {
+                    #"{"name":"\#(quality)","title":"Fixture\n👤 \#(seeds)","infoHash":"\#(hash)","behaviorHints":{"filename":"Fixture.S02E0\#(number).mkv"}}"#
+                }
+                let entries: [String]
+                switch number {
+                case 1: entries = [stream(other,"1080p",99),stream(testHash,"1080p")]
+                case 2: entries = [stream(cold,"1080p",90),stream(testHash,"1080p")]
+                case 3: entries = [stream(cold,"1080p"),stream(low,"720p")]
+                case 4: return Reply("{}",code: 503)
+                default: entries = []
+                }
+                return Reply(#"{"streams":[\#(entries.joined(separator: ","))]}"#)
+            }
+            if url.host == "edge.tb-cdn.io" {
+                #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+                calls.add("file-" + url.lastPathComponent)
+                return Reply("abcdef", headers: ["Content-Type": "video/x-matroska"])
+            }
+            #expect(url.host == "api.torbox.app")
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            switch url.lastPathComponent {
+            case "me": return ok(#"{"id":23}"#)
+            case "mylist":
+                return ok(url.path.contains("torrents") && calls.all.contains("cached") ? "[\(pack)]" : "[]")
+            case "myitem": return ok(query.contains(URLQueryItem(name: "id",value: "77")) ? pack : #"{"id":78,"name":"Third"}"#)
+            case "checkcached":
+                let hashes = query.first { $0.name == "hash" }?.value?.components(separatedBy: ",") ?? []
+                #expect(Set(hashes).count == hashes.count)
+                #expect(hashes.contains(testHash) && hashes.contains(cold))
+                return ok(#"[{"hash":"\#(testHash.uppercased())"},{"hash":"\#(other)"},{"hash":"\#(low)"}]"#)
+            case "createtorrent":
+                #expect(!body.contains("as_queued"))
+                if body.contains(testHash) {
+                    #expect(body.contains("name=\"add_only_if_cached\"\r\n\r\ntrue\r\n"))
+                    calls.add("cached")
+                    return ok(#"{"torrent_id":77}"#)
+                }
+                #expect(body.contains(cold) && !body.contains("add_only_if_cached"))
+                calls.add("uncached")
+                return ok(#"{"torrent_id":78}"#)
+            case "requestdl":
+                let id = try #require(query.first { $0.name == "file_id" }?.value)
+                return ok(#""https://edge.tb-cdn.io/files/\#(id)""#)
+            default: throw SpoolError("Unexpected season call")
+            }
+        }
+        try await model.connect(testKey)
+        let origin = RemoteFileID(user: 23, item: CloudID(kind: .torrent, number: 99), file: 3)
+        model.state.transfers.append(Transfer(origin: origin, filename: "Fifth.mkv", expectedSize: 6, folder: folder,
+                                               selection: Selection(title: title, episode: episodes[4]), phase: .paused))
+        let scan = try await model.scanSeason(season) { _ in }
+        #expect(Set(calls.all) == Set([1,2,3,4,6].map { "tt123:2:\($0)" }))
+        let plan = scan.plan(quality: "1080p")
+        #expect(plan.cachedOnly)
+        #expect(plan.rows.map(\.status) == [.cached, .cached, .notCached, .failed, .existing, .unavailable])
+        let ids = Set(episodes.map(\.id))
+        #expect(plan.count == 2 && plan.groups(for: ids).count == 1)
+        #expect(plan.groups(for: ids)[0].map(\.selection.filename) == ["Fixture.S02E01.mkv","Fixture.S02E02.mkv"])
+        #expect(scan.plan(quality: "720p").count == 1)
+        #expect(scan.plan(quality: "4K").count == 0)
+        let mixed = scan.plan(quality: "1080p", cachedOnly: false)
+        #expect(mixed.rows.map(\.status) == [.cached,.cached,.uncached,.failed,.existing,.unavailable])
+        #expect(mixed.count == 3 && mixed.groups(for: ids).count == 2)
+        #expect(try await model.submitSeason(plan, automatic: true, progress: { _ in }) == 2)
+        let deadline = Date(timeIntervalSinceNow: 4)
+        while model.state.movies.count < 2 && Date() < deadline {
+            try await Task.sleep(for: .milliseconds(15))
+            if !model.refreshing { await model.refreshCloud() }
+        }
+        #expect(Set(calls.all.filter { $0.hasPrefix("file-") }) == ["file-5","file-6"])
+        #expect(Set(model.state.movies.compactMap { $0.selection.episode?.number }) == [1,2])
+        #expect(model.pending.isEmpty)
+        #expect(try await model.submitSeason(plan, automatic: true, progress: { _ in }) == 0)
+        #expect(try await model.submitSeason(mixed, automatic: false, progress: { _ in }) == 1)
+        #expect(calls.all.filter { $0 == "cached" }.count == 1)
+        #expect(calls.all.filter { $0 == "uncached" }.count == 1)
+        let stored = try model.store.load()
+        #expect(stored.pending.count == 1 && stored.pending[0].selection.episode == episodes[2])
+        #expect(stored.pending.first?.automatic == false)
+        let json = try String(contentsOf: model.store.file, encoding: .utf8)
+        #expect(!json.contains(testKey) && !json.contains(testHash) && !json.contains(cold))
+        model.disconnect()
+        try await model.connect(testKey)
+        await #expect(throws: SpoolError.self) { try await model.submitSeason(plan, automatic: true, progress: { _ in }) }
+    }
+}
+
+extension HTTPTests {
+    @MainActor @Test func expiredSeasonPackRetriesOnlyCachedAlternatives() async throws {
+        let folder = try tempFolder()
+        let model = AppModel(service: api(), credentials: MemoryKey(), store: LibraryStore(directory: folder))
+        defer { model.disconnect(); try? FileManager.default.removeItem(at: folder) }
+        let calls = SeasonCalls()
+        let alternate = String(repeating: "a", count: 40)
+        let cold = String(repeating: "c", count: 40)
+        let unrelated = String(repeating: "d", count: 40)
+        MockProtocol.handle = { request, body in
+            let url = try #require(request.url)
+            switch url.lastPathComponent {
+            case "me": return ok(#"{"id":23}"#)
+            case "mylist": return ok(url.path.contains("torrents") ? #"[{"id":91},{"id":92}]"# : "[]")
+            case "createtorrent":
+                #expect(body.contains("name=\"add_only_if_cached\"\r\n\r\ntrue\r\n"))
+                #expect(!body.contains("as_queued") && !body.contains(cold))
+                if body.contains(testHash) {
+                    calls.add("expired")
+                    return Reply(#"{"success":false,"error":"DOWNLOAD_NOT_CACHED"}"#, code: 404)
+                }
+                if body.contains(alternate) { calls.add("alternate"); return ok(#"{"torrent_id":91}"#) }
+                if body.contains(unrelated) { calls.add("separate"); return ok(#"{"torrent_id":92}"#) }
+                throw SpoolError("Unrecognized source")
+            default: throw SpoolError("Unexpected call")
+            }
+        }
+        try await model.connect(testKey)
+        let episodes = (1...3).map { Episode(season: 0, number: $0, name: "") }
+        let season = Season(TitleDetails(title: Title.spotlight[1], episodes: episodes), number: 0)
+        #expect(season.name == "Specials")
+        func source(_ hash: String) throws -> Release {
+            Release(input: try SourceInput.parse(hash), name: "Fixture", quality: "1080p")
+        }
+        let sources = try SeasonSources(season: season, generation: model.generation, existing: [], sources: [
+            "0:1": [source(testHash), source(alternate)],
+            "0:2": [source(testHash), source(cold)],
+            "0:3": [source(unrelated)]
+        ], cached: [testHash, alternate, unrelated])
+        let plan = sources.plan(quality: "1080p")
+        #expect(sources.available("1080p", cachedOnly: true) == 3)
+        #expect(try await model.submitSeason(plan, automatic: false, progress: { _ in }, shouldStop: { true }) == 0)
+        #expect(calls.all.isEmpty)
+        var progress = [Int]()
+        do {
+            _ = try await model.submitSeason(plan, automatic: false, progress: { progress.append($0) })
+            Issue.record("An episode lost its cached source")
+        } catch let error as SpoolError {
+            #expect(error.message.contains("Added 2 of 3"))
+        }
+        #expect(calls.all == ["expired", "alternate", "separate"])
+        #expect(progress == [1,2])
+        #expect(Set(try model.store.load().pending.compactMap { $0.selection.episode?.id }) == ["0:1","0:3"])
+        await #expect(throws: SpoolError.self) { try await model.submitSeason(plan, automatic: false, progress: { _ in }) }
+        #expect(calls.all == ["expired", "alternate", "separate", "expired"])
+    }
+}

@@ -35,6 +35,7 @@ struct CloudItem: Identifiable, Hashable, Sendable {
     var available = false
     var files: [CloudFile] = []
     var airlocked = false
+    var torrentHash: String?
 
     var ready: Bool { available && !airlocked && !files.isEmpty }
     var stopped: Bool {
@@ -54,7 +55,7 @@ struct CloudItem: Identifiable, Hashable, Sendable {
     }
 
     /// Avoid downloading the wrong episode or an entire season by accident.
-    func automaticFile(for choice: Selection) -> CloudFile? {
+    func automaticFile(for choice: Selection, among selections: [Selection] = []) -> CloudFile? {
         guard ready else { return nil }
         let main = files.filter { $0.isPlayable && !$0.isExtra }
         if let episode = choice.episode {
@@ -63,6 +64,14 @@ struct CloudItem: Identifiable, Hashable, Sendable {
                 let matches = annotated.filter { $0.1.id == episode.id }.map(\.0)
                 if matches.count == 1 { return matches.first }
                 return Self.uniqueName(in: matches, filename: choice.filename)
+            }
+            // A single unlabelled file can't safely stand in for several episodes.
+            // Use a filename hint only when it belongs to just one of the selections.
+            if selections.count > 1 {
+                guard let filename = choice.filename,
+                      selections.filter({ $0.filename?.leaf.caseInsensitiveCompare(filename.leaf) == .orderedSame }).count == 1
+                else { return nil }
+                return Self.uniqueName(in: main, filename: filename)
             }
         }
         return Self.uniqueName(in: main, filename: choice.filename) ?? (main.count == 1 ? main.first : nil)
@@ -76,6 +85,7 @@ struct CloudItem: Identifiable, Hashable, Sendable {
 
     struct Record: Decodable, Sendable {
         let id: Int64
+        let hash: String?
         let name: String?
         let size: Int64?
         let createdAt: String?
@@ -94,7 +104,8 @@ struct CloudItem: Identifiable, Hashable, Sendable {
             return CloudItem(id: CloudID(kind: kind, number: id), name: name ?? "\(kind.label) \(id)",
                              size: size ?? 0, createdAt: createdAt ?? "", progress: min(max(progress ?? 0, 0), 1),
                              speed: Int64(min(max(downloadSpeed ?? 0, 0), 1e15)), state: state,
-                             available: downloadPresent ?? complete, files: files ?? [], airlocked: airlocked ?? false)
+                             available: downloadPresent ?? complete, files: files ?? [], airlocked: airlocked ?? false,
+                             torrentHash: kind == .torrent ? hash?.lowercased() : nil)
         }
     }
 }

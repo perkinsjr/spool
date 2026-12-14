@@ -64,10 +64,11 @@ public sealed class TorBox(Network network)
         return new(data.Number("id") ?? throw new UserError("TorBox didn’t identify this account."),data.Text("email"));
     }
 
-    public async Task<CloudId> Add(Source input, string key, CancellationToken ct)
+    public async Task<CloudId> Add(Source input, string key, CancellationToken ct, bool cachedOnly = false)
     {
         if (input.Type == SourceType.Web)
         {
+            if (cachedOnly) throw new UserError("Choose a cached torrent.");
             var body = new FormUrlEncodedContent(new Dictionary<string,string> { ["link"] = input.Value });
             var data = await Request("webdl/createwebdownload",ct,key,body).ConfigureAwait(false);
             return new(CloudKind.Web,data.Number("webdownload_id") ?? data.Number("web_id")
@@ -95,6 +96,8 @@ public sealed class TorBox(Network network)
             form.Add(upload,"file","media.torrent");
         }
         form.Add(new StringContent("false"),"allow_zip");
+        // Availability can change after the cache check. Let TorBox enforce this at creation.
+        if (cachedOnly) form.Add(new StringContent("true"),"add_only_if_cached");
         var created = await Request("torrents/createtorrent",ct,key,form).ConfigureAwait(false);
         return new(CloudKind.Torrent,created.Number("torrent_id")
             ?? throw new UserError("TorBox accepted the torrent without an ID. Refresh Downloads to check it."));

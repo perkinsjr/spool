@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 stage="$(mktemp -d "$PWD/.build/package-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 
-ditto -c -k --sequesterRsrc --keepParent dist/Spool.app "$stage/Spool-macOS-arm64.zip"
+ditto -c -k --norsrc --noextattr --noacl --keepParent dist/Spool.app "$stage/Spool-macOS-arm64.zip"
 ditto -x -k "$stage/Spool-macOS-arm64.zip" "$stage/unpacked"
 codesign --verify --deep --strict --verbose=2 "$stage/unpacked/Spool.app"
 cmp dist/Spool.app/Contents/MacOS/Spool "$stage/unpacked/Spool.app/Contents/MacOS/Spool"

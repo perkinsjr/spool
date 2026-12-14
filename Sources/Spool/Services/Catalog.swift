@@ -89,8 +89,10 @@ struct Catalog: Sendable {
         let size = text.firstCapture(#"💾\s*([0-9.,]+\s*[kmgt]i?b)"#) ?? ""
         let seeders = text.firstCapture(#"👤\s*([0-9]+)"#).flatMap(Int.init)
         let provider = text.firstCapture(#"⚙️?\s*([^\n]+)"#)?.trimmed ?? "Torrentio"
+        let quality = [string(item["name"]), filename?.leaf ?? "", title].lazy
+            .map(Release.quality(in:)).first { !$0.isEmpty } ?? ""
         return Release(input: .magnet("magnet:?xt=urn:btih:\(hash.lowercased())"), name: title,
-                       filename: filename?.leaf, quality: Release.quality(in: string(item["name"]) + " " + title),
+                       filename: filename?.leaf, quality: quality,
                        size: size, seeders: seeders, provider: provider)
     }
 
