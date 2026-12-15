@@ -12,6 +12,16 @@ try
         store.Save("fixture-only-key");
         if (store.Load() != "fixture-only-key" || File.ReadAllBytes(Path.Combine(folder,"TorBox.bin")).AsSpan().IndexOf("fixture-only-key"u8) >= 0)
             throw new Exception("Credential protection failed");
+        var filename = Path.Combine(folder,"TorBox.bin");
+        var first = File.ReadAllBytes(filename);
+        store.Save("fixture-only-key");
+        var encrypted = File.ReadAllBytes(filename);
+        if (first.SequenceEqual(encrypted)) throw new Exception("Credential encryption is deterministic");
+        encrypted[encrypted.Length / 2] ^= 1;
+        File.WriteAllBytes(filename,encrypted);
+        try { store.Load(); throw new Exception("Corrupt credentials were accepted"); }
+        catch (System.Security.Cryptography.CryptographicException) { }
+        store.Forget();
         store.Forget();
         if (store.Load() != null) throw new Exception("Credential removal failed");
         Console.WriteLine("PASS  Windows DPAPI save, load and forget");

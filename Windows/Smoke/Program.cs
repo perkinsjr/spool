@@ -25,7 +25,7 @@ internal static class Smoke
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Length < 2) { Console.WriteLine("Usage: Spool.Smoke outputFolder samplesFolder [ui|play|cloud|series|all]"); return 2; }
+        if (args.Length < 2) { Console.WriteLine("Usage: Spool.Smoke outputFolder samplesFolder [ui|play|cloud|series|security|all]"); return 2; }
         root = Path.GetFullPath(args[0]); samples=Path.GetFullPath(args[1]);
         mode = args.Length > 2 ? args[2] : "all";
         foreground=args.Contains("--foreground");
@@ -33,10 +33,18 @@ internal static class Smoke
         Directory.CreateDirectory(temp);
         var store=new LibraryStore(temp);
         store.Save(new Library { Volume=0,Folder=temp });
+        Func<string,Task<bool>>? verify = null;
+        if (mode == "security")
+        {
+            fixture.AllowPublic=false;
+            File.WriteAllText(Path.Combine(temp,"AppLock"),"1");
+            var confirmations = new Queue<bool>([false,true,false,true,true]);
+            verify = _ => Task.FromResult(confirmations.Dequeue());
+        }
         App.WindowFactory = () =>
         {
-            var network=new Network(mode == "cloud" ? fixture : null);
-            window = new MainWindow(network,temp,[],silent:true) { ShowActivated=false, ShowInTaskbar=false };
+            var network=new Network(mode is "cloud" or "security" ? fixture : null);
+            window = new MainWindow(network,temp,[],silent:true,verify:verify) { ShowActivated=false, ShowInTaskbar=false };
             if (!foreground)
             {
                 window.WindowStartupLocation=WindowStartupLocation.Manual;
@@ -131,6 +139,7 @@ internal static class Smoke
                 await Capture("empty");
             }
             if (mode == "cloud") await Cloud();
+            if (mode == "security") await Security();
             if (mode == "series") await SeriesAndDirect();
             if (mode is "all" or "play")
             {
@@ -183,6 +192,54 @@ internal static class Smoke
         await Click("Remove from library");
         await Click("Remove");
         await Wait(() => session.Library.Movies.Count == 0 && File.Exists(file),"removal leaves the video on disk");
+    }
+
+    private static async Task Security()
+    {
+        const string remember = "Remember me on this PC", requireHello = "Lock Spool on launch";
+        var session = Field<Session>(window,"session")!;
+        var bin = Path.Combine(temp,"TorBox.bin");
+        async Task Toggle(string label, bool value)
+        {
+            await Wait(() => Find<CheckBox>(label) is { IsEnabled:true } check && check.IsChecked != value,label);
+            var box = Find<CheckBox>(label)!;
+            box.IsChecked = value;
+            box.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await Task.Delay(180);
+        }
+
+        await Wait(() => Has("Spool is locked") && Find<Button>("Unlock Spool")?.IsEnabled == true,"cancelled unlock");
+        if (Find<Button>("Settings") != null || fixture.ApiCalls != 0 || !session.Lock.Locked)
+            throw new Exception("Workspace accessible before unlock");
+        await Click("Unlock Spool");
+        await Click("Settings");
+        await Toggle(requireHello,false);
+        await Wait(() => Find<CheckBox>(requireHello)?.IsChecked == true && session.Lock.Enabled,"failed disable stays locked");
+        await Toggle(requireHello,false);
+        await Wait(() => !session.Lock.Enabled,"verified disable");
+        await Toggle(requireHello,true);
+        await Wait(() => session.Lock.Enabled,"verified enable");
+        await Click("Connect account");
+        await Wait(() => Find<CheckBox>(remember)?.IsChecked == false,"session-only default");
+        Find<CheckBox>(remember)!.IsChecked=true;
+        await Click("Use an API key instead");
+        await Wait(() => Find<CheckBox>(remember)?.IsChecked == true,"remember choice follows sign-in method");
+        Find<CheckBox>(remember)!.IsChecked=false;
+        var field = Find<TextBox>("TorBox API key")!;
+        if (field.IsUndoEnabled || field.PasswordChar == default) throw new Exception("Unprotected login field");
+        field.Text=MockTorBox.Token;
+        await Click("Connect account");
+        await Wait(() => session.Account != null && !session.Refreshing && field.Text == "" && !File.Exists(bin),
+            "session-only login without a saved key");
+        await Toggle(remember,true);
+        await Wait(() => session.Remembered && File.Exists(bin),"remember from Settings");
+        if (new WindowsCredentials(temp).Load() != MockTorBox.Token ||
+            File.ReadAllBytes(bin).AsSpan().IndexOf(System.Text.Encoding.UTF8.GetBytes(MockTorBox.Token)) >= 0)
+            throw new Exception("Windows credential protection failed");
+        await Toggle(remember,false);
+        await Wait(() => !session.Remembered && session.Account != null && !File.Exists(bin),"remove key while connected");
+        if (File.ReadAllText(Path.Combine(temp,"Library.json")).Contains(MockTorBox.Token))
+            throw new Exception("Credential in library");
     }
 
     private static async Task Cloud()

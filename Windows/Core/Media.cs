@@ -85,10 +85,19 @@ public sealed class Source
         => (Type, Value, Hash, Local) = (type, value, hash, local);
 
     public static bool ValidHash(string value) => Regex.IsMatch(value, @"\A(?:[A-Fa-f0-9]{40}|[a-zA-Z2-7]{32})\z");
-    public static bool IsSearch(string input)
+    // Never display or persist signed URLs echoed as cloud file names.
+    internal static bool PrivateText(string value, string? key)
+    {
+        var decoded = Uri.UnescapeDataString(value);
+        return (!string.IsNullOrEmpty(key) && (value.Contains(key) || decoded.Contains(key))) ||
+            Regex.IsMatch(decoded,@"https?://|(?:^|[?&\s])(?:token|access_token|api_key|signature|sig)=|^bearer\s+",RegexOptions.IgnoreCase);
+    }
+
+    public static bool IsSearch(string input, string? key = null)
     {
         string value = input.Trim();
-        return value.Length is > 0 and <= 250 && !ValidHash(value) && !value.Contains("://") && !value.Contains('\\')
+        return value.Length is > 0 and <= 250 && !Guid.TryParse(value,out _) && !PrivateText(value,key)
+            && !ValidHash(value) && !value.Contains("://") && !value.Contains('\\')
             && !Regex.IsMatch(value, @"^(?:/|~/|\.\.?/|[a-z]:|(?:https?|magnet|ftp|smb|file|data|urn):)", RegexOptions.IgnoreCase);
     }
     public static Source File(string path)

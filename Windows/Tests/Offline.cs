@@ -27,12 +27,32 @@ internal static class Offline
         for (int i=0; i<600 && !predicate(); i++) await Task.Delay(10);
         Check(predicate(),description);
     }
+    private sealed class Preference : ILaunchPreference
+    {
+        public bool Enabled { get; set; }
+    }
     private sealed class Memory : Spool.ICredentials
     {
         public string? Value;
-        public void Forget() => Value=null;
-        public string? Load() => Value;
-        public void Save(string key) => Value=key;
+        public int Reads, Saves;
+        public bool FailRemoval, FailSave, FailLoad;
+        public void Forget()
+        {
+            if (FailRemoval) throw new UnauthorizedAccessException(Token);
+            Value=null;
+        }
+        public string? Load()
+        {
+            Reads++;
+            if (FailLoad) throw new IOException(Token);
+            return Value;
+        }
+        public void Save(string key)
+        {
+            if (FailSave) throw new IOException(Token);
+            Saves++;
+            Value=key;
+        }
     }
     private sealed class Handler(Func<HttpRequestMessage,HttpResponseMessage> respond) : HttpMessageHandler
     {
@@ -62,6 +82,8 @@ internal static class Offline
     {
         await Input();
         Console.WriteLine("PASS  Media, filename, episode and URL policies");
+        await Security(Path.Combine(folder,"security"));
+        Console.WriteLine("PASS  Login persistence, app lock, cancellation, failed saves and deletion");
         await Cloud(folder);
         Console.WriteLine("PASS  TorBox authentication, creates, cache, torrent and web file contracts");
         await SeasonChecks(Path.Combine(folder,"season"));
@@ -244,6 +266,102 @@ internal static class Offline
         Check(File.ReadAllBytes(await new Downloader(restart).Save(link,t,null,default)).SequenceEqual(fixture.Video),"Server ignored range");
     }
 
+    private static async Task Security(string folder)
+    {
+        var store = new LibraryStore(folder);
+        store.Save(new Library { Folder=folder, Watchlist=[Film.Spotlight[0]] });
+        var fixture = new MockTorBox { DelayMs=3 };
+        using var network = new Network(fixture);
+        var memory = new Memory();
+        var session = new Session(network,store,memory);
+        await session.Connect(Token,default,remember:false);
+        await Until(() => !session.Refreshing,"Session-only refresh");
+        Check(session.Account != null && !session.Remembered && memory.Saves==0,"Session-only sign-in");
+        memory.FailSave=true;
+        await Throws(() => { session.SetRemembered(true); return Task.CompletedTask; },"DPAPI save failed");
+        Check(!session.Remembered && memory.Value==null,"No unprotected fallback after failure");
+        memory.FailSave=false;
+        session.SetRemembered(true);
+        Check(session.Remembered && memory.Value==Token,"Remember an active session");
+        memory.FailRemoval=true;
+        await Throws(() => { session.SetRemembered(false); return Task.CompletedTask; },"Saved credential inaccessible");
+        await Throws(() => { session.Disconnect(); return Task.CompletedTask; },"Disconnect reports failure");
+        await Throws(() => session.Connect(MockTorBox.Other,default,remember:false),"Failed removal prevents account replacement");
+        Check(session.Account?.Id==55 && session.Remembered && memory.Value==Token,"Saved state remains consistent");
+        memory.FailRemoval=false;
+        session.SetRemembered(false);
+        Check(session.Account?.Id==55 && memory.Value==null && !session.Remembered,"Forget now without ending current session");
+        await session.Shutdown();
+        Check(session.Account==null && !File.ReadAllText(store.FilePath).Contains(Token),"Shutdown releases session");
+        var next=new Session(network,store,memory);
+        await next.Start();
+        Check(next.Account==null && !next.Remembered,"Session-only relaunch");
+        await next.Shutdown();
+
+        const string url="https://edge.tb-cdn.io/" + Token + "/Film.mkv?sig=private";
+        using var echo = new Network(new Handler(r => r.RequestUri?.AbsolutePath.EndsWith("/me")==true
+            ? MockTorBox.Ok(new { id=55, email=Token }) : MockTorBox.Ok(new[] {
+                new { id=42, name=url, download_state=Token, created_at="token=private",
+                    files=new[] { new { id=1, name=url, size=10 }, new { id=2, name=Token+".mp4", size=8 } } } })));
+        var service = new TorBox(echo);
+        var item = (await service.Page(CloudKind.Web,0,Token,default)).Single();
+        Check(item.Name=="Web 42" && item.State=="Preparing" && item.Created=="" &&
+            item.Files.Select(x => x.Filename).SequenceEqual(["File 1.mkv","File 2.mp4"]),"Cloud metadata redacts links and keys");
+        Check((await service.Verify(Token,default)).Email=="","Account metadata cannot echo key");
+        foreach (var input in new[] { Token,Uri.EscapeDataString(url),"token=private","Bearer hello",Guid.NewGuid().ToString() })
+            Check(!Source.IsSearch(input,Token),"Credential-like input excluded from title search");
+        Check(new BoxError(400,Token).Code=="" && !new BoxError(400,Token).Message.Contains(Token),"Unexpected provider codes stay private");
+
+        var preferences=new AppLock(folder,_ => Task.FromResult(false));
+        await Throws(() => preferences.SetEnabled(true,default),"Enable requires verification");
+        Check(!preferences.Enabled,"No lock on cancelled setup");
+        var preference=new Preference();
+        var setup=new AppLock(folder,_ => Task.FromResult(true),preference);
+        await setup.SetEnabled(true,default);
+        Check(setup.Enabled && !setup.Locked && preference.Enabled,"Lock on next launch");
+        File.Delete(Path.Combine(folder,"AppLock"));
+        Check(new AppLock(folder,null,preference).Locked,"Per-user lock survives missing local file");
+        File.WriteAllText(Path.Combine(folder,"AppLock"),"1");
+        memory = new Memory { Value=Token };
+        var decisions=new Queue<bool>([false,true,false,true]);
+        var locked=new Session(network,store,memory,_ => Task.FromResult(decisions.Dequeue()),preference);
+        var initial=File.ReadAllBytes(store.FilePath);
+        int calls=fixture.ApiCalls;
+        await locked.Start();
+        await Throws(() => locked.Connect(Token,default,remember:true),"Sign-in while locked");
+        await Throws(() => locked.Lock.SetEnabled(false,default),"Cannot change lock while locked");
+        await Throws(() => locked.Unlock(default),"Hello cancelled");
+        locked.Save();
+        locked.Disconnect();
+        Check(locked.Lock.Locked && locked.Library.Watchlist.Count==0 && memory.Reads==0 &&
+            memory.Value==Token && fixture.ApiCalls==calls && initial.SequenceEqual(File.ReadAllBytes(store.FilePath)),
+            "Lock prevents data access, credential reads, network calls and writes");
+        var unavailable=new Session(network,store,memory);
+        await Throws(() => unavailable.Unlock(default),"No verification provider fails closed");
+        var cancelled=new Session(network,store,memory,_ => Task.FromResult(true));
+        try { await cancelled.Unlock(new CancellationToken(true)); throw new UserError("Cancelled unlock succeeded"); }
+        catch (OperationCanceledException) { }
+        Check(cancelled.Lock.Locked && memory.Reads==0,"Cancelled task cannot unlock");
+        await locked.Unlock(default);
+        Check(!locked.Lock.Locked && locked.Library.Watchlist.Count==1,"Library available only after Hello");
+        await locked.Start();
+        await Until(() => !locked.Refreshing,"Restored account refresh");
+        Check(locked.Account?.Id==55 && locked.Remembered && memory.Reads==1 && memory.Saves==0,"Restoring after unlock");
+        await Throws(() => locked.Lock.SetEnabled(false,default),"Disable requires verification");
+        Check(locked.Lock.Enabled,"Failed disable keeps protection");
+        await locked.Lock.SetEnabled(false,default);
+        Check(!new AppLock(folder,null,preference).Locked && !preference.Enabled,"Verified disable persists");
+        await locked.Shutdown();
+        memory.FailLoad=true;
+        var unreadable=new Session(network,store,memory);
+        await unreadable.Start();
+        Check(unreadable.Remembered && unreadable.Account==null && unreadable.AccountIssue != null &&
+            !unreadable.AccountIssue.Contains(Token),"Unreadable login can be removed, errors redacted");
+        unreadable.Disconnect();
+        Check(memory.Value==null && !unreadable.Remembered,"Remove inaccessible login");
+        await unreadable.Shutdown();
+    }
+
     private static async Task SeasonChecks(string folder)
     {
         var store = new LibraryStore(folder);
@@ -251,7 +369,7 @@ internal static class Offline
         var stub = new SeasonFixture { DelayMs=10 };
         using var network = new Network(stub);
         var session = new Session(network,store,new Memory());
-        await session.Connect(Token,default);
+        await session.Connect(Token,default,remember:true);
         await Until(() => !session.Refreshing,"Initial season refresh");
         var detail = await session.Catalog.Details(new Film("tt123",Kind.Series,"Fixture"),default);
         var season = new Season(detail,1);
@@ -309,7 +427,7 @@ internal static class Offline
         try { await session.ScanSeason(season,cancel.Token,_ => {}); throw new Exception("Scan was not canceled"); }
         catch (OperationCanceledException) { }
         session.Disconnect();
-        await session.Connect(MockTorBox.Other,default);
+        await session.Connect(MockTorBox.Other,default,remember:true);
         await Throws(() => session.AddSeason(plan,true,_ => {}),"Do not submit after changing accounts");
         Check(stub.Creates.Count==2 && stub.Box.Errors.IsEmpty,"No unexpected creates or token leakage");
         await session.Shutdown();
@@ -325,7 +443,7 @@ internal static class Offline
         var session=new Session(network,store,credentials);
         var film=Film.Spotlight[1];
         var release=new Release(Source.Parse(MockTorBox.Hash),"Open film collection","Test");
-        await session.Connect(Token,default);
+        await session.Connect(Token,default,remember:true);
         await Until(() => !session.Refreshing,"First refresh");
         fixture.EmptyList=true;
         await session.Add(release,new(film,new(1,2)),true);
@@ -355,10 +473,10 @@ internal static class Offline
         Check(fixture.MaxParallel == 2,"Concurrency limit");
         session.Disconnect();
         Check(session.Account==null && credentials.Value==null && !session.Jobs.Any(),"Disconnect hides jobs");
-        await session.Connect(MockTorBox.Other,default);
+        await session.Connect(MockTorBox.Other,default,remember:true);
         await Until(() => !session.Refreshing,"Switched account");
         Check(!session.Jobs.Any() && !session.Items.Any(),"Other account cannot access queue");
-        await session.Connect(Token,default);
+        await session.Connect(Token,default,remember:true);
         await Until(() => !session.Refreshing,"Restored account");
         Check(session.Jobs.Single().Phase==Phase.Paused,"Manual pause restored");
         session.Library.Movies[0].Position=11; session.Library.Movies[0].Duration=91;

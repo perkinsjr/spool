@@ -36,13 +36,23 @@ Spool groups catalog downloads and recognizes common import names such as `Show.
 
 Spool adds a shared season pack once and saves the matching episodes individually. If a file is ambiguous, use **Downloads → TorBox → Choose files**. **Stop** finishes the current request and leaves earlier additions in place. To fill gaps later, open **Download season** again.
 
+## Sign-in and app lock
+
+The **Spool 1.3.0 download on GitHub** uses session-only sign-in for new connections. If you’re upgrading from 1.2.0, Spool can still read or remove your existing login Keychain item. macOS may ask you to allow access after an update.
+
+- **Session only** applies to both browser and API-key sign-ins. Spool holds the key in memory while connected. Closing the last window quits Spool. Reconnect to resume TorBox jobs.
+- **Remember me on this Mac** is available with a provisioned build. Its [Data Protection Keychain](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains) item is limited to Spool’s signed access group. The item uses [WhenUnlockedThisDeviceOnly](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly) and has sync disabled. On upgrade, Spool copies the old login into this Keychain, reads it back, and then removes the previous copy. If macOS denies access, Spool reports the problem. Use a build signed for the same Keychain group to manage an existing protected login.
+- Turn off **Remember me** in **Settings → Security** to remove the saved key immediately while staying connected. **Disconnect** also ends the current session and pauses TorBox transfers. Neither action revokes the API key at TorBox. If a key or signed download link has been exposed, rotate the key in TorBox.
+- **Lock Spool on launch** asks macOS to verify you before opening the library, restoring a saved account or resuming transfers. [macOS controls the authentication options](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication), including Touch ID and your Mac password. Changing the lock also requires verification. Cancelling leaves the window locked. The lock preference is separate from the library and a provisioned build also stores it in Keychain.
+- Locking Spool guards access through the app. Other programs running in your account can still access ordinary files such as your videos and library history. Use a separate Mac account on a shared device and lock the screen when you step away.
+
 ## Sources and storage
 
 - **Add link** accepts a magnet, a BitTorrent info hash, an HTTPS torrent URL, a local `.torrent` file, or a direct HTTP or HTTPS file link. TorBox handles torrent transfers and web downloads. Spool can also save supported public W3C and Internet Archive video links directly.
 - Search uses Cinemeta and Internet Archive. Opening a catalog title queries Torrentio with its public title and episode IDs. Posters load from MetaHub or Internet Archive. When connected, Spool sends torrent hashes to TorBox for cache checks. Third-party availability, file quality, and TorBox plan and host limits vary. Only download media you have permission to use.
 - Change the default folder, `~/Movies/Spool`, in **Settings**. This changes the location for future transfers. **Open folder** shows completed files. Removing a video from the library leaves its original file in place.
 - Spool runs two local transfers at a time. Keep it running to process the queue. Interrupted transfers resume on launch when the account is available and the server supports byte ranges. Paused transfers wait for you to press **Resume**. Cancel removes the partial copy on your Mac. No action in Spool deletes files from your TorBox account.
-- Spool stores the TorBox credential in macOS Keychain. **Settings → Disconnect** removes the local credential and pauses TorBox transfers. Reconnect the same account to see those transfers again. Your watchlist, file paths, queue, and playback positions are saved locally in `~/Library/Application Support/Spool/Library.json`. Temporary TorBox download links stay in memory.
+- Your watchlist, file paths, queue, and playback positions are saved in `~/Library/Application Support/Spool/Library.json`. TorBox jobs keep IDs. The app requests temporary links over HTTPS, checks the destination on every redirect, and keeps signed links out of its library and logs.
 
 ## Shortcuts
 
@@ -78,6 +88,25 @@ The Swift package uses Swift 6, SwiftUI, AppKit, and the LGPL build of [MPVKit 1
 ```sh
 ./Scripts/build.sh
 open dist/Spool.app
+```
+
+### Private development build with Keychain access
+
+Use an installed Apple Development identity and a valid macOS development provisioning profile that includes this Mac, authorizes `app.spool.mac` and allows the matching Keychain group. A matching wildcard profile also works. Keep the profile outside your source tree.
+
+```sh
+SPOOL_PROVISIONING_PROFILE="/path/to/Spool.provisionprofile" ./Scripts/build.sh
+open .build/development/release/Spool.app
+```
+
+The signing script restricts the app to its own Keychain group and enables the hardened runtime. It requires a matching, installed certificate and private key. The profile contains device identifiers. Keep this build private. The package script refuses a development profile. Public distribution with the protected Keychain requires a suitable distribution identity and entitlements.
+
+### Tests
+
+To test the real Keychain APIs with a development profile, run the following check. It signs a temporary test executable, creates randomly named test items, verifies migration, access attributes and launch-lock persistence, then deletes the items. It uses scripted authentication decisions and leaves the Spool account alone.
+
+```sh
+SPOOL_PROVISIONING_PROFILE="/path/to/Spool.provisionprofile" ./Scripts/check-keychain.sh
 ```
 
 Run the offline tests, then optionally include live public providers and an unapproved TorBox device sign-in.

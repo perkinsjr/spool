@@ -43,7 +43,7 @@ public sealed class Network : IDisposable
             MaxConnectionsPerServer = 10, PooledConnectionLifetime = TimeSpan.FromMinutes(4),
             MaxResponseDrainSize = 0, AutomaticDecompression = DecompressionMethods.None
         }) { Timeout = Timeout.InfiniteTimeSpan };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("Spool/1.2.0 (Windows)");
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("Spool/1.3.0 (Windows)");
     }
     public void Dispose() => http.Dispose();
     internal Task<HttpResponseMessage> Send(HttpRequestMessage message, CancellationToken ct) =>

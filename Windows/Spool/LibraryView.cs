@@ -172,7 +172,38 @@ internal sealed partial class MainWindow
             account != null ? "Connected" : session.Connecting ? "Connecting…" : "Disconnected",13,account == null ? Dim : Good));
         var access=Stack(15,Columns("Auto,*,Auto",13,Box(IconOf("box",22,Accent),Brush("#35221D"),12,12).Centered(),details,action));
         if (session.AccountIssue != null) access.Children.Add(Copy(session.AccountIssue,Bad));
-        access.Children.Add(Copy("Spool protects the TorBox key with your Windows account. Temporary download links stay in memory.",Dim));
+        if (account == null && session.Remembered && !session.Connecting)
+            access.Children.Add(Btn("Remove saved login",() => Ask("Remove saved login?",
+                "Remove the saved TorBox key from this PC. Your downloads stay in place.","Remove login",session.Disconnect)).StartAt());
+        var security = Stack(11,Txt("Security",16,Ink,SemiBold));
+        if (account != null)
+        {
+            var keep = new CheckBox { Content="Remember me on this PC", IsChecked=session.Remembered, Foreground=Soft }
+                .Named("Remember me on this PC");
+            keep.Click += (_,_) =>
+            {
+                try { session.SetRemembered(keep.IsChecked == true); }
+                catch (Exception ex) { keep.IsChecked=session.Remembered; Toast(UserError.Explain(ex)); }
+            };
+            security.Children.Add(Stack(2,keep,Copy(session.Remembered ?
+                "Windows encrypts your key for this Windows account. Turn this off to remove it now." :
+                "Session only. Spool forgets your key when you quit.",Dim)));
+        }
+        var appLock = session.Lock;
+        var requireHello = new CheckBox { Content="Lock Spool on launch", IsChecked=appLock.Enabled,
+            Foreground=Soft, IsEnabled=helloAvailable && !appLock.Verifying }.Named("Lock Spool on launch");
+        requireHello.Click += async (_,_) =>
+        {
+            bool requested = requireHello.IsChecked == true;
+            requireHello.IsChecked = appLock.Enabled;
+            requireHello.IsEnabled = false;
+            try { await appLock.SetEnabled(requested,Lifetime); }
+            catch (Exception ex) { if (!closing) Toast(UserError.Explain(ex)); }
+            finally { Redraw(); }
+        };
+        security.Children.Add(Stack(2,requireHello,Copy(helloAvailable ?
+            "Use Windows Hello before opening your library or restoring TorBox." :
+            "The Windows Hello app lock requires Windows 11.",Dim)));
         var folder = Stack(9,Txt("Download folder",16,Ink,SemiBold),Txt(State.Folder,13,Soft,Normal,true,3).Hint(State.Folder),
             Txt("Changes apply to new transfers.",12,Dim));
         var change = Btn("Change folder",() => _ = ChooseFolder(),"folder");
@@ -194,10 +225,10 @@ internal sealed partial class MainWindow
             IsEnabled=!Program.CompatibilityRuntime,Foreground=Soft };
         software.IsCheckedChanged += (_,_) => { State.SoftwareVideo=software.IsChecked == true; session.Save(false); };
         var video=Stack(8,Txt("Playback",16,Ink,SemiBold),software,Copy("Try this if a video has sound but no picture. The change applies the next time you open a video.",Dim));
-        var about=Stack(11,Txt("Spool for Windows  ·  1.2.0",16,Ink,SemiBold),
+        var about=Stack(11,Txt("Spool for Windows  ·  1.3.0",16,Ink,SemiBold),
             Copy("Search uses Cinemeta and Internet Archive. Opening a title queries Torrentio. When connected, Spool checks torrent hashes with TorBox. Only download media you have permission to use.",Dim),
             Row(10,Btn("Keyboard shortcuts",Shortcuts,"pc"),Btn("Acknowledgements",Notices,"file","ghost",Soft)));
-        return Stack(18,Heading("Settings"),Box(access,Tile,21,13,Rim),Box(storage,Tile,21,13,Rim),Box(video,Tile,21,13,Rim),Box(about,Tile,21,13,Rim));
+        return Stack(18,Heading("Settings"),Box(access,Tile,21,13,Rim),Box(security,Tile,21,13,Rim),Box(storage,Tile,21,13,Rim),Box(video,Tile,21,13,Rim),Box(about,Tile,21,13,Rim));
     }
     private async Task ChooseFolder()
     {

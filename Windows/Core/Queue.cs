@@ -135,6 +135,9 @@ public sealed partial class Session
     public async Task Shutdown()
     {
         closing = true;
+        key = null;
+        Account = null;
+        Items = [];
         generation++;
         lifetime.Cancel();
         var attempts = running.Values.ToArray();

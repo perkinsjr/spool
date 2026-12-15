@@ -83,7 +83,19 @@ New downloads go to `~/Movies/Spool` on Mac or **Videos → Spool** on Windows. 
 
 Search uses Cinemeta and Internet Archive. Spool requests sources from Torrentio using title and episode IDs. Artwork comes from MetaHub and Internet Archive. When connected, Spool sends torrent hashes to TorBox for cache checks and submits the downloads you confirm.
 
-Spool keeps your TorBox credential in macOS Keychain or encrypts it for your Windows user account. Temporary TorBox download URLs stay in memory. Keep those links private.
+TorBox can put an account token in a download link. Spool requests a fresh link when needed and saves the file ID in the queue. Keep these links out of screenshots and bug reports.
+
+</details>
+
+<details>
+<summary><strong>Can I sign in just for tonight?</strong></summary>
+
+Yes. In Spool 1.3.0, new TorBox sign-ins last until you quit. Your videos and place in the queue stay on your computer.
+
+- **Mac** — The public download uses session-only sign-in. You can still use or remove a login saved by an older release. [Provisioned Mac builds](docs/macOS.md#sign-in-and-app-lock) support saving new logins in the Data Protection Keychain.
+- **Windows** — Check **Remember me on this PC** to [encrypt the key for your Windows account](Windows/README.md#sign-in-and-app-lock). Turn it off in **Settings → Security** to remove the saved key while staying connected.
+
+Sharing a computer? Enable **Lock Spool on launch** in **Settings → Security** to require Touch ID or your Mac password, or Windows Hello on Windows 11. This protects the app window. Your videos and library history remain ordinary local files.
 
 </details>
 

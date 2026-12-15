@@ -16,5 +16,13 @@ Windows/.vs/
 !.env.example
 TorBox.bin
 Library.json
+AppLock
 .spool-*.part
 __pycache__/
+
+# Private signing material and device lists
+*.provisionprofile
+*.mobileprovision
+*.p8
+*.p12
+*.pfx

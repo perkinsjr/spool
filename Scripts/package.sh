@@ -1,6 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ -n "${SPOOL_PROVISIONING_PROFILE:-}" ]]; then
+  echo "Development profiles are private. Unset SPOOL_PROVISIONING_PROFILE before packaging." >&2
+  exit 1
+fi
 ./Scripts/build.sh
 stage="$(mktemp -d "$PWD/.build/package-XXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -18,7 +22,7 @@ cp Windows/README.md "$stage/Spool/Windows/"
 cp Windows/Spool/Notices/Acknowledgements.txt "$stage/Spool/Windows/Spool/Notices/"
 (
     cd "$stage"
-    COPYFILE_DISABLE=1 /usr/bin/zip -qr Spool-source.zip Spool -x '*/.DS_Store'
+    COPYFILE_DISABLE=1 /usr/bin/zip -qr Spool-source.zip Spool -x '*/.DS_Store' '*.p8' '*.p12' '*.pfx' '*.provisionprofile' '*.mobileprovision' '*/.env*' '*/Library.json' '*/TorBox.bin' '*/AppLock'
     /usr/bin/unzip -tq Spool-source.zip
 )
 mv "$stage/Spool-source.zip" "$stage/Spool-macOS-arm64.zip" dist/

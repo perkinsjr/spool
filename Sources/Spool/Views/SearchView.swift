@@ -89,7 +89,7 @@ struct SearchView: View {
                                button: "Review download") {
                         model.panel = .add(Submission(release: Release(input: source, name: source.typeName), selection: Selection()))
                     }
-                } else if !SourceInput.isTitleSearch(term) {
+                } else if !SourceInput.isTitleSearch(term, key: model.key) {
                     EmptyPanel(icon: "link", title: "Check the link",
                                description: "Use a valid magnet or web link without embedded login details. To open a local file, press ⌘O.",
                                button: "Add link") { model.panel = .add(nil) }
@@ -146,7 +146,7 @@ struct SearchView: View {
         results = [:]
         failures = [:]
         let text = String(term.prefix(180))
-        guard source == nil, SourceInput.isTitleSearch(term) else { loading = []; return }
+        guard source == nil, SourceInput.isTitleSearch(term, key: model.key) else { loading = []; return }
         loading = Set(MediaKind.allCases)
         do { try await Task.sleep(for: .milliseconds(360)) } catch { return }
         let catalog = model.catalog

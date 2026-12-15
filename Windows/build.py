@@ -60,11 +60,12 @@ def verify_app(app, arch):
     if (app / "Notices/Spool-MIT.txt").read_bytes() != (ROOT.parent / "LICENSE").read_bytes():
         raise ValueError("The bundled Spool license does not match LICENSE")
     for file in ["Spool.dll", "Spool.Core.dll", "Spool.runtimeconfig.json", "Avalonia.Win32.dll",
-                 "LibVLCSharp.dll", "System.Security.Cryptography.ProtectedData.dll", "Notices/Acknowledgements.txt"]:
+                 "LibVLCSharp.dll", "System.Security.Cryptography.ProtectedData.dll", "Microsoft.Windows.SDK.NET.dll",
+                 "WinRT.Runtime.dll", "Notices/Acknowledgements.txt"]:
         if not (app / file).is_file():
             raise FileNotFoundError(file)
     if any(p.name.startswith(("Spool.Smoke", "Spool.Tests")) or p.suffix in (".pdb", ".part", ".bin") or
-           p.name in ("Library.json", "TorBox.bin") for p in app.rglob("*")):
+           p.name in ("Library.json", "TorBox.bin", "AppLock") for p in app.rglob("*")):
         raise ValueError("Unexpected test or private data in the app")
     print(f"Verified {arch} executable, .NET, player and {len(list(vlc.glob('plugins/**/*.dll')))} native plugins", flush=True)
 
@@ -147,7 +148,7 @@ def main():
         source = directory / "Spool-Windows-source.zip"
         files = [p for p in ROOT.rglob("*") if p.is_file() and
                  not any(name in {"bin", "obj", "__pycache__"} or name.startswith(".") for name in p.relative_to(ROOT).parts)
-                 and p.suffix in {".md",".nsi",".cs",".csproj",".props",".axaml",".py",".ico",".bmp",".manifest",".txt",".ps1",".json"}]
+                 and p.name != "Library.json" and p.suffix in {".md",".nsi",".cs",".csproj",".props",".axaml",".py",".ico",".bmp",".manifest",".txt",".ps1",".json"}]
         write_zip(source, ROOT.parent, [ROOT.parent / "LICENSE", *files])
         artifacts.append(source)
         checksum_file = directory / "SHA256SUMS-Windows"

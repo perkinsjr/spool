@@ -107,6 +107,14 @@ struct SpoolError: LocalizedError, Equatable, Sendable {
 }
 
 extension String {
+    /// Some providers echo a signed URL as an item's display name.
+    func containsPrivateLinkOrKey(_ key: String? = nil) -> Bool {
+        let decoded = removingPercentEncoding ?? self
+        if let key, !key.isEmpty, contains(key) || decoded.contains(key) { return true }
+        return decoded.range(of: #"(?i)https?://|(?:^|[?&\s])(?:token|access_token|api_key|signature|sig)=|^bearer\s+"#,
+                             options: .regularExpression) != nil
+    }
+
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
     var leaf: String {
         replacingOccurrences(of: "\\", with: "/").split(separator: "/").last.map(String.init) ?? ""
@@ -188,8 +196,9 @@ enum SourceInput: Hashable, Sendable {
     }
 
     /// Keep pasted URLs, local paths, and malformed magnets out of remote title searches.
-    static func isTitleSearch(_ input: String) -> Bool {
+    static func isTitleSearch(_ input: String, key: String? = nil) -> Bool {
         let text = input.trimmed
+        guard UUID(uuidString: text) == nil, !text.containsPrivateLinkOrKey(key) else { return false }
         guard !text.isEmpty, !validHash(text), !text.contains("://"),
               !text.hasPrefix("/"), !text.hasPrefix("~/") else { return false }
         return text.range(of: #"(?i)^(?:https?|file|magnet|ftp|data|smb|urn):"#, options: .regularExpression) == nil

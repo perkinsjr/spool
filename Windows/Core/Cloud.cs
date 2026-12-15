@@ -41,17 +41,30 @@ public sealed record CloudItem(CloudId Id, string Name, bool Available, CloudFil
         return named.Length == 1 ? named[0] : null;
     }
 
-    internal static CloudItem Parse(CloudKind kind, JsonElement raw)
+    internal static CloudItem Parse(CloudKind kind, JsonElement raw, string key)
     {
+        string Safe(string value, string fallback) => Source.PrivateText(value,key) ? fallback : value;
+        CloudFile FileEntry(JsonElement file)
+        {
+            long number = file.Number("id")!.Value;
+            string name = file.Text("name");
+            if (Source.PrivateText(name,key))
+            {
+                var path = name.Split('?', '#')[0];
+                var suffix = Media.Video(path) || Media.Subtitle(path) ? "." + Media.Extension(path) : "";
+                name = $"File {number}{suffix}";
+            }
+            return new(number,name,file.Number("size") ?? 0,file.Flag("infected") == true);
+        }
         var id = new CloudId(kind,raw.Number("id") ?? throw new UserError("TorBox didn’t return an item ID."));
         var files = raw.Field("files").Array().Where(f => f.Number("id") is >= 0 && f.Text("name") != "")
-            .Select(f => new CloudFile(f.Number("id")!.Value,f.Text("name"),f.Number("size") ?? 0,f.Flag("infected") == true))
-            .DistinctBy(f => f.Id).ToArray();
-        return new(id,raw.Text("name",$"{kind} {id.Number}"),raw.Flag("download_present") ??
+            .Select(FileEntry).DistinctBy(f => f.Id).ToArray();
+        var fallback = $"{kind} {id.Number}";
+        return new(id,Safe(raw.Text("name",fallback),fallback),raw.Flag("download_present") ??
             (raw.Flag("cached") == true || raw.Flag("download_finished") == true),files,raw.Number("size") ?? 0,
-            raw.Text("created_at"),Math.Clamp(raw.Real("progress"),0,1),(long)Math.Clamp(raw.Real("download_speed"),0,1e15),
-            raw.Text("download_state","Preparing"),raw.Flag("airlocked") == true,
-            kind == CloudKind.Torrent ? raw.Text("hash").ToLowerInvariant() : null);
+            Safe(raw.Text("created_at"),""),Math.Clamp(raw.Real("progress"),0,1),(long)Math.Clamp(raw.Real("download_speed"),0,1e15),
+            Safe(raw.Text("download_state","Preparing"),"Preparing"),raw.Flag("airlocked") == true,
+            kind == CloudKind.Torrent && Source.ValidHash(raw.Text("hash")) ? raw.Text("hash").ToLowerInvariant() : null);
     }
 }
 
@@ -80,7 +93,8 @@ public sealed class BoxError(int status, string code, int retry = 0) : UserError
 {
     public int Status { get; } = status;
     public int Retry { get; } = retry;
-    public string Code { get; } = code;
+    // Retain only the codes that drive retry or sign-in behavior.
+    public string Code { get; } = code is "ACTIVE_LIMIT" or "DOWNLOAD_NOT_CACHED" or "DEVICE_CODE_NOT_USED" ? code : "";
     private static string MessageFor(int status, string code, int retry) => code switch
     {
         "DEVICE_CODE_USED" or "DEVICE_CODE_EXPIRED" => "This code has expired. Start a new sign-in.",

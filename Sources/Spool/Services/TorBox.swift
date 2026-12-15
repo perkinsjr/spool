@@ -1,5 +1,4 @@
 import Foundation
-import OSLog
 
 /// The URL returned by requestdl is a credential in its own right. Only send it
 /// to a published TorBox host, including after a redirect. Keep its signature intact.
@@ -86,7 +85,7 @@ struct BoxError: LocalizedError, Equatable, Sendable {
             case 404: return "TorBox couldn’t find this item. It may have expired."
             case 429: return "TorBox is rate limiting requests. Retry in \(max(delay, 1)) seconds."
             case 500...599: return "TorBox is temporarily unavailable. Try again later."
-            default: return "TorBox couldn’t complete the request (\(code))."
+            default: return "TorBox couldn’t complete the request (HTTP \(status))."
             }
         }
     }
@@ -168,7 +167,9 @@ actor TorBox: CloudService {
     }
 
     func account(_ key: String) async throws -> Account {
-        try await request("user/me", key: key, query: [("settings","false"),("download_stats","false"),("referral","false")])
+        let account: Account = try await request("user/me", key: key, query: [("settings","false"),("download_stats","false"),("referral","false")])
+        guard let email = account.email, email.containsPrivateLinkOrKey(key) else { return account }
+        return Account(id: account.id, email: nil)
     }
 
     func add(_ source: SourceInput, key: String, cachedOnly: Bool = false) async throws -> CloudID {
@@ -229,14 +230,14 @@ actor TorBox: CloudService {
     func page(_ kind: CloudKind, offset: Int, limit: Int, key: String) async throws -> [CloudItem] {
         let records: [CloudItem.Record] = try await request("\(kind.rawValue)/mylist", key: key,
             query: [("bypass_cache","true"),("files","true"),("offset",String(offset)),("limit",String(limit))])
-        return records.map { $0.item(kind) }
+        return records.map { $0.item(kind, key: key) }
     }
 
     func item(_ id: CloudID, key: String) async throws -> CloudItem {
         let record: CloudItem.Record = try await request("\(id.kind.rawValue)/myitem", key: key,
             query: [("id",String(id.number)),("bypass_cache","true"),("files","true")])
         guard record.id == id.number else { throw SpoolError("TorBox returned a different item. Try refreshing.") }
-        return record.item(id.kind)
+        return record.item(id.kind, key: key)
     }
 
     func cached(_ hashes: [String], key: String) async throws -> Set<String> {
@@ -255,15 +256,6 @@ actor TorBox: CloudService {
         let kind = file.item.kind
         let value: String = try await request("\(kind.rawValue)/requestdl",
             query: [("token",key),(kind.idParameter,String(file.item.number)),("file_id",String(file.file)),("redirect","false")])
-        let url = try TorBoxFileLink.resolve(value)
-        // Only fixed diagnostic categories. Never log the location or token.
-        let log = Logger(subsystem: "app.spool.mac", category: "Transfers")
-        if value.contains(key) || value.contains(key.asComponent) {
-            log.info("Accepted credential-bearing link on a verified TorBox server")
-        }
-        if value.trimmed.lowercased().hasPrefix("http:") {
-            log.info("Upgraded a TorBox file link to HTTPS")
-        }
-        return url
+        return try TorBoxFileLink.resolve(value)
     }
 }

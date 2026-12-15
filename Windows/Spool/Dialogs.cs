@@ -45,11 +45,19 @@ internal sealed partial class MainWindow
         Modal(title,Stack(22,Copy(explanation),Row(9,Btn("Keep",Dismiss),button).EndAt()),440);
     }
 
-    private void SignIn(Action? after = null, bool useKey = false)
+    private void SignIn(Action? after = null, bool useKey = false, bool remember = false)
     {
         if (session.Connecting) { Toast("TorBox is connecting. Try again in a moment."); return; }
         var status = new Border { IsVisible=false };
         var body = Stack(16,Copy("Use your TorBox account to send links, check the cache and save completed files on this PC."));
+        var keep = new CheckBox { Content="Remember me on this PC", IsChecked=remember, Foreground=Soft }.Named("Remember me on this PC");
+        var notice = Copy("",Dim);
+        void ExplainStorage() => notice.Text = keep.IsChecked == true
+            ? "Windows encrypts your key for your Windows account. Disconnect in Settings to remove it."
+            : session.Remembered ? "Signing in for this session removes your saved login. You’ll sign in again after quitting Spool."
+            : "Session only. Spool forgets your key when you quit.";
+        keep.IsCheckedChanged += (_,_) => ExplainStorage();
+        ExplainStorage();
         CancellationToken ct = default;
         void Error(Exception ex)
         {
@@ -59,7 +67,9 @@ internal sealed partial class MainWindow
         }
         async Task Complete(string key)
         {
-            await session.Connect(key,ct);
+            keep.IsEnabled=false;
+            try { await session.Connect(key,ct,keep.IsChecked == true); }
+            finally { keep.IsEnabled=true; }
             if (ct.IsCancellationRequested) return;
             Dismiss();
             Toast("TorBox connected.");
@@ -85,8 +95,9 @@ internal sealed partial class MainWindow
             input.KeyDown += async (_,e) => { if (e.Key == Key.Enter) { e.Handled=true; await Submit(); } };
             body.Children.Add(Stack(7,Txt("API key",13,Ink,SemiBold),input));
             body.Children.Add(status);
-            body.Children.Add(Columns("*,Auto",8,Btn("Use browser sign-in",() => SignIn(after),style:"ghost",tint:Accent).StartAt(),connect));
+            body.Children.Add(Columns("*,Auto",8,Btn("Use browser sign-in",() => SignIn(after,false,keep.IsChecked == true),style:"ghost",tint:Accent).StartAt(),connect));
             ct=Modal("Connect TorBox",body,500,input);
+            ct.Register(() => input.Text="");
         }
         else
         {
@@ -96,7 +107,7 @@ internal sealed partial class MainWindow
             var panel = new Border { Child=start };
             body.Children.Add(panel);
             body.Children.Add(status);
-            body.Children.Add(Btn("Use an API key instead",() => SignIn(after,true),style:"ghost",tint:Accent).Centered());
+            body.Children.Add(Btn("Use an API key instead",() => SignIn(after,true,keep.IsChecked == true),style:"ghost",tint:Accent).Centered());
             ct=Modal("Connect TorBox",body,500,start);
             start.Click += async (_,_) =>
             {
@@ -129,7 +140,7 @@ internal sealed partial class MainWindow
                 catch (Exception ex) { if (!ct.IsCancellationRequested) { panel.Child=start; Error(ex); } }
             };
         }
-        body.Children.Add(Copy("Windows protects your saved login for this Windows user.",Dim));
+        body.Children.Insert(1,Stack(4,keep,notice));
     }
 
     private void AddLink(string value = "")
@@ -143,9 +154,9 @@ internal sealed partial class MainWindow
             try
             {
                 var input=Source.Parse(text.Text ?? "");
-                string label=input.Type == SourceType.Magnet ? "Magnet download" : Media.Clean(new Uri(input.Value).LocalPath);
+                string label=input.PublicVideo ? Media.Clean(new Uri(input.Value).LocalPath) : input.Label;
                 text.Text="";
-                if (!Source.IsSearch(search.Text ?? "")) search.Text="";
+                if (!session.IsTitleSearch(search.Text ?? "")) search.Text="";
                 Confirm(new(input,label,input.Description),new());
             }
             catch (Exception ex) { message.Text=UserError.Explain(ex); message.IsVisible=true; }

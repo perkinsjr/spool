@@ -1,12 +1,36 @@
 namespace Spool;
 
 // Construct and invoke on the UI thread. The services perform network and file I/O off that context.
-public sealed partial class Session(Network network, LibraryStore store, ICredentials credentials)
+public sealed partial class Session
 {
-    public readonly Library Library = store.Load();
-    public readonly TorBox Box = new(network);
-    public readonly Catalog Catalog = new(network);
-    private readonly Downloader download = new(network);
+    private readonly LibraryStore store;
+    private readonly ICredentials credentials;
+    public Library Library { get; private set; }
+    public readonly TorBox Box;
+    public readonly Catalog Catalog;
+    private readonly Downloader download;
+    public AppLock Lock { get; }
+    public bool Remembered { get; private set; }
+
+    public Session(Network network, LibraryStore store, ICredentials credentials, Func<string,Task<bool>>? verify = null,
+        ILaunchPreference? preference = null)
+    {
+        this.store = store;
+        this.credentials = credentials;
+        Lock = new(store.DataDirectory,verify,preference);
+        Library = Lock.Locked ? new() : store.Load();
+        Box = new(network);
+        Catalog = new(network);
+        download = new(network);
+    }
+
+    public async Task Unlock(CancellationToken ct)
+    {
+        if (!Lock.Locked) return;
+        await Lock.Unlock(ct);
+        Library = store.Load();
+    }
+
     private string? key;
     private int generation;
     private int pages = 1;
@@ -21,6 +45,7 @@ public sealed partial class Session(Network network, LibraryStore store, ICreden
     public IReadOnlyList<CloudItem> Items { get; private set; } = [];
     public IEnumerable<Transfer> Jobs => Library.Transfers.Where(t => t.Origin == null || t.Origin.User == Account?.Id);
     public IEnumerable<Pending> Tracked => Library.Pending.Where(t => t.User == Account?.Id);
+    public bool IsTitleSearch(string input) => Source.IsSearch(input,key);
     public int Active => Jobs.Count(t => t.IsActive) + Tracked.Count(p => p.Automatic);
     public event Action? Changed;
     public event Action<string>? Notification;
@@ -28,6 +53,7 @@ public sealed partial class Session(Network network, LibraryStore store, ICreden
 
     public void Save(bool notify = true)
     {
+        if (Lock.Locked) return;
         try { store.Save(Library); }
         catch { Notification?.Invoke("Spool couldn’t save your library. Check your application data folder and disk space."); }
         if (notify && !closing) Changed?.Invoke();
@@ -39,12 +65,20 @@ public sealed partial class Session(Network network, LibraryStore store, ICreden
     }
     public async Task Start()
     {
+        if (Lock.Locked || closing) return;
         if (store.Warning != null) Notification?.Invoke(store.Warning);
         Pump();
         try
         {
-            var token = credentials.Load();
-            if (token != null) await Connect(token,lifetime.Token,restore:true);
+            string? token;
+            try { token = credentials.Load(); }
+            catch
+            {
+                Remembered = true;
+                throw new UserError("Windows couldn’t open the saved key. Remove the saved login or reconnect TorBox.");
+            }
+            Remembered = token != null;
+            if (token != null) await ConnectCore(token,lifetime.Token,remember:true,restore:true);
         }
         catch (Exception ex)
         {
@@ -53,8 +87,12 @@ public sealed partial class Session(Network network, LibraryStore store, ICreden
             Changed?.Invoke();
         }
     }
-    public async Task Connect(string token, CancellationToken ct, bool restore = false)
+    public Task Connect(string token, CancellationToken ct, bool remember) =>
+        ConnectCore(token,ct,remember,restore:false);
+
+    private async Task ConnectCore(string token, CancellationToken ct, bool remember, bool restore)
     {
+        if (Lock.Locked || closing) throw new UserError("Unlock Spool before connecting.");
         if (Connecting) throw new UserError("A sign-in is already in progress.");
         Connecting = true;
         Changed?.Invoke();
@@ -65,11 +103,7 @@ public sealed partial class Session(Network network, LibraryStore store, ICreden
             var profile = await Box.Verify(token,ct);
             ct.ThrowIfCancellationRequested();
             if (current != generation || closing) return;
-            if (!restore)
-            {
-                try { credentials.Save(token); }
-                catch { throw new UserError("Windows couldn’t protect your TorBox login. Check your Windows profile and try again."); }
-            }
+            if (!restore) StoreLogin(token,remember);
             ClearAccount();
             Account = profile;
             key = token;
@@ -78,9 +112,30 @@ public sealed partial class Session(Network network, LibraryStore store, ICreden
         }
         finally { Connecting = false; Changed?.Invoke(); }
     }
+    private void StoreLogin(string token, bool remember)
+    {
+        try
+        {
+            if (remember) credentials.Save(token);
+            else if (Remembered) credentials.Forget();
+            Remembered = remember;
+        }
+        catch
+        {
+            throw new UserError(remember ? "Windows couldn’t protect this key. Try connecting for this session only."
+                : "Windows couldn’t remove the saved key. Check permissions for your local app data and try again.");
+        }
+    }
+    public void SetRemembered(bool remember)
+    {
+        if (key == null || Remembered == remember || Connecting) return;
+        StoreLogin(key,remember);
+        Changed?.Invoke();
+    }
     public void Disconnect()
     {
-        credentials.Forget();
+        if (Lock.Locked) return;
+        StoreLogin("",false);
         ClearAccount();
         Save();
     }

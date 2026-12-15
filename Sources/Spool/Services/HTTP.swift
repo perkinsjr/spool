@@ -7,7 +7,7 @@ enum HTTP {
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = timeout
-        config.httpAdditionalHeaders = ["User-Agent": "Spool/1.2.0 (macOS)"]
+        config.httpAdditionalHeaders = ["User-Agent": "Spool/1.3.0 (macOS)"]
         return config
     }
 
@@ -64,8 +64,9 @@ final class SafeRedirect: NSObject, URLSessionTaskDelegate, Sendable {
             return
         }
         var next = request
-        next.setValue(nil, forHTTPHeaderField: "Authorization")
-        next.setValue(nil, forHTTPHeaderField: "Referer")
+        for field in ["Authorization", "Proxy-Authorization", "Referer", "Cookie"] {
+            next.setValue(nil, forHTTPHeaderField: field)
+        }
         completionHandler(next)
     }
 }

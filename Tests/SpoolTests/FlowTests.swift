@@ -106,7 +106,7 @@ private actor TestReceiver: FileDownloading {
         let test = try TestLibrary()
         defer { test.clean() }
         let model = test.model
-        try await model.connect("fixture-credential")
+        try await model.connect("fixture-credential", remember: true)
         try await model.submit(Submission(release: test.magnet, selection: Selection()), automatic: true)
         try await test.refresh()
         #expect(model.needsPolling)
@@ -139,7 +139,7 @@ private actor TestReceiver: FileDownloading {
         let test = try TestLibrary(delay: .milliseconds(250))
         defer { test.clean() }
         let model = test.model
-        try await model.connect("fixture-account-1")
+        try await model.connect("fixture-account-1", remember: true)
         await test.cloud.finish(.web, files: [test.files[0]])
         try await test.refresh()
         let item = try #require(model.cloud.first)
@@ -154,10 +154,10 @@ private actor TestReceiver: FileDownloading {
         #expect(model.state.transfers.first?.phase == .queued)
         #expect(model.transfers.isEmpty)
         await test.cloud.rejectCredentials(false)
-        try await model.connect("fixture-account-2")
+        try await model.connect("fixture-account-2", remember: true)
         #expect(model.transfers.isEmpty)
         model.disconnect()
-        try await model.connect("fixture-account-1")
+        try await model.connect("fixture-account-1", remember: true)
         try await test.waitFor { model.state.movies.count == 1 }
         #expect(model.state.movies.first?.origin?.user == 101)
     }
@@ -166,7 +166,7 @@ private actor TestReceiver: FileDownloading {
         let test = try TestLibrary()
         defer { test.clean() }
         let model = test.model
-        try await model.connect("fixture-credential")
+        try await model.connect("fixture-credential", remember: true)
         let choice = Selection(title: Title.spotlight[1], episode: test.episode)
         try await model.submit(Submission(release: test.magnet, selection: choice), automatic: true)
         try await test.refresh()
@@ -202,7 +202,7 @@ private actor TestReceiver: FileDownloading {
         let test = try TestLibrary(delay: .milliseconds(85))
         defer { test.clean() }
         let model = test.model
-        try await model.connect("fixture-credential")
+        try await model.connect("fixture-credential", remember: true)
         try await model.submit(Submission(release: test.magnet, selection: Selection()), automatic: true)
         var files = test.files + [CloudFile(id: 2, name: "Test.S01E03.mkv", size: 7)]
         files += [CloudFile(id: 3, name: "blocked.mp4", size: 7, infected: true), CloudFile(id: 4, name: "script.app", size: 7)]
@@ -224,7 +224,7 @@ private actor TestReceiver: FileDownloading {
         let test = try TestLibrary(fail: true)
         defer { test.clean() }
         let model = test.model
-        try await model.connect("fixture-credential")
+        try await model.connect("fixture-credential", remember: true)
         let source = Release(input: .direct(URL(string: "https://source.example/film.mp4?ref=private-query")!), name: "Web film")
         try await model.submit(Submission(release: source, selection: Selection()), automatic: true)
         await test.cloud.finish(.web, files: [CloudFile(id: 5, name: "Film.mp4", size: 7)])
@@ -243,7 +243,7 @@ private actor TestReceiver: FileDownloading {
         let test = try TestLibrary(delay: .seconds(8))
         defer { test.clean() }
         let model = test.model
-        try await model.connect("fixture-account-1")
+        try await model.connect("fixture-account-1", remember: true)
         await test.cloud.finish(.web, files: [test.files[0]])
         try await test.refresh()
         let item = try #require(model.cloud.first)
@@ -254,11 +254,11 @@ private actor TestReceiver: FileDownloading {
         try await test.waitFor { model.running.isEmpty }
         #expect(model.transfers.isEmpty)
         #expect(model.state.transfers.first?.phase == .paused)
-        try await model.connect("fixture-account-2")
+        try await model.connect("fixture-account-2", remember: true)
         #expect(model.transfers.isEmpty)
         #expect(model.activeCount == 0)
         model.disconnect()
-        try await model.connect("fixture-account-1")
+        try await model.connect("fixture-account-1", remember: true)
         #expect(model.transfers.first?.id == job.id)
         model.resume(job.id)
         model.pause(job.id)
@@ -280,5 +280,178 @@ private actor TestReceiver: FileDownloading {
         let saved = try test.model.store.load()
         #expect(saved.transfers.first?.phase == .queued)
         #expect(saved.transfers.first?.temporary == task.temporary)
+    }
+}
+
+/// No test uses the user's Keychain or asks for interactive authentication.
+private struct FailingStore: CredentialStore {
+    enum Failure { case read, save, clear, verification }
+    let failure: Failure
+    let memory = MemoryKey()
+    func read() throws -> String? {
+        if failure == .read { throw SpoolError("Locked") }
+        return failure == .verification ? nil : memory.read()
+    }
+    func save(_ value: String) throws {
+        if failure == .save { throw SpoolError("Couldn’t save") }
+        memory.save(value)
+    }
+    func clear() throws {
+        if failure == .clear { throw SpoolError("Couldn’t delete") }
+        memory.clear()
+    }
+}
+
+@MainActor @Suite struct SecurityTests {
+    @Test func migrationVerifiesBeforeDeletingAndNeverDowngrades() throws {
+        let legacy = MemoryKey()
+        legacy.save("previous-login")
+        for problem in [FailingStore.Failure.read, .save, .verification] {
+            let target = FailingStore(failure: problem)
+            let broken = LoginKeychain(current: target, legacy: legacy)
+            #expect(throws: SpoolError.self) { try broken.read() }
+            #expect(legacy.read() == "previous-login")
+            #expect(target.memory.read() == nil)
+        }
+        let current = MemoryKey()
+        let blocked = LoginKeychain(current: current, legacy: FailingStore(failure: .clear))
+        current.save("existing-protected-login")
+        #expect(throws: SpoolError.self) { try blocked.save("replacement") }
+        #expect(current.read() == "existing-protected-login")
+        current.clear()
+        let both = LoginKeychain(current: current, legacy: legacy)
+        #expect(try both.read() == "previous-login")
+        #expect(current.read() == "previous-login")
+        #expect(legacy.read() == nil)
+        legacy.save("stale-login")
+        current.save("newer-login")
+        #expect(try both.read() == "newer-login")
+        #expect(legacy.read() == nil)
+        try both.clear()
+        #expect(try both.read() == nil)
+        let unsigned = LoginKeychain(current: nil, legacy: legacy)
+        #expect(!unsigned.canSave)
+        #expect(throws: SpoolError.self) { try unsigned.save("must-not-fall-back") }
+        #expect(legacy.read() == nil)
+    }
+
+    @Test func sessionOnlySurvivesNeitherExpiryNorRelaunch() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        try await model.connect("fixture-session", remember: false)
+        #expect(model.profile?.id == 101)
+        #expect(model.key != nil)
+        #expect(test.memory.read() == nil)
+        #expect(!model.state.hasLogin)
+        model.setRememberLogin(true)
+        #expect(test.memory.read() == "fixture-session")
+        #expect(try model.store.load().hasLogin)
+        model.setRememberLogin(false)
+        #expect(test.memory.read() == nil)
+        #expect(model.profile != nil)
+        #expect(!(try model.store.load()).hasLogin)
+        model.expireSession(BoxError(code: "BAD_TOKEN", status: 401))
+        #expect(!model.state.hasLogin && model.key == nil)
+        let reopened = AppModel(service: test.cloud, credentials: test.memory, store: model.store)
+        await reopened.start()
+        #expect(reopened.profile == nil && reopened.key == nil)
+        #expect(try !String(contentsOf: model.store.file, encoding: .utf8).contains("fixture-session"))
+    }
+
+    @Test func failedDeletionDoesNotClaimToForget() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let credentials = FailingStore(failure: .clear)
+        let model = AppModel(service: test.cloud, credentials: credentials, store: test.model.store)
+        defer { model.polling?.cancel() }
+        try await model.connect("fixture-saved", remember: true)
+        model.setRememberLogin(false)
+        #expect(model.state.hasLogin && model.alert != nil)
+        #expect(credentials.memory.read() == "fixture-saved")
+        model.disconnect()
+        #expect(model.profile != nil && model.state.hasLogin)
+        await #expect(throws: SpoolError.self) {
+            try await model.connect("fixture-replacement", remember: false)
+        }
+        #expect(model.key == "fixture-saved")
+        #expect(try model.store.load().hasLogin)
+    }
+
+    @Test func cancelAndUnavailableKeepLibraryAndLoginLocked() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        try await model.connect("fixture-saved", remember: true)
+        model.toggleWatchlist(Title.spotlight[0])
+        model.polling?.cancel()
+        let first = AppLock(directory: test.folder, verify: { _ in false })
+        await first.setEnabled(true)
+        #expect(!first.enabled && first.problem != nil)
+        let setup = AppLock(directory: test.folder, verify: { _ in true })
+        await setup.setEnabled(true)
+        #expect(setup.enabled && !setup.locked)
+
+        var attempts = 0
+        let gate = AppLock(directory: test.folder) { _ in
+            attempts += 1
+            if attempts == 1 { throw SpoolError("Unavailable") }
+            return attempts == 3 || attempts == 5
+        }
+        let reopened = AppModel(service: test.cloud, credentials: test.memory, store: model.store, appLock: gate)
+        let original = try Data(contentsOf: model.store.file)
+        for _ in 0..<2 {
+            await reopened.start()
+            await reopened.restore()
+            reopened.openFiles([test.folder.appendingPathComponent("ignored.torrent")])
+            reopened.disconnect()
+            reopened.save()
+            #expect(gate.locked && gate.problem != nil)
+            #expect(reopened.key == nil && reopened.profile == nil)
+            #expect(reopened.state.watchlist.isEmpty && reopened.panel == nil)
+            #expect(test.memory.read() == "fixture-saved")
+            #expect(try Data(contentsOf: model.store.file) == original)
+        }
+        await reopened.start()
+        #expect(!gate.locked && gate.enabled)
+        #expect(reopened.profile != nil && reopened.state.watchlist.count == 1)
+        await gate.setEnabled(false)
+        #expect(gate.enabled && gate.problem != nil)
+        await gate.setEnabled(false)
+        #expect(!gate.enabled && !AppLock(directory: test.folder).locked)
+        reopened.disconnect()
+    }
+
+    @Test func protectedLaunchPreferenceSurvivesMissingFile() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let preference = MemoryKey()
+        let setup = AppLock(directory: test.folder, protectedPreference: preference, verify: { _ in true })
+        await setup.setEnabled(true)
+        #expect(preference.read() == "1")
+        try FileManager.default.removeItem(at: test.folder.appendingPathComponent("AppLock"))
+        let next = AppLock(directory: test.folder, protectedPreference: preference, verify: { _ in true })
+        #expect(next.locked)
+        #expect(await next.unlock())
+        await next.setEnabled(false)
+        #expect(preference.read() == nil && !next.enabled)
+        let unavailable = AppLock(directory: test.folder, protectedPreference: FailingStore(failure: .read))
+        #expect(unavailable.locked)
+    }
+
+    @Test func unprovisionedBuildCannotOverwriteProtectedLogin() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        try await test.model.connect("fixture-protected", remember: true)
+        test.model.polling?.cancel()
+        let legacy = MemoryKey()
+        legacy.save("stale")
+        let unprovisioned = AppModel(service: test.cloud, credentials: LoginKeychain(current: nil, legacy: legacy),
+                                    store: test.model.store)
+        await unprovisioned.start()
+        #expect(unprovisioned.profile == nil && unprovisioned.connectionIssue != nil)
+        unprovisioned.disconnect()
+        #expect(unprovisioned.alert != nil && unprovisioned.state.hasLogin)
+        #expect(legacy.read() == "stale")
     }
 }

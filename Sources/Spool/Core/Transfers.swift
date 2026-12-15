@@ -98,14 +98,24 @@ struct CloudItem: Identifiable, Hashable, Sendable {
         let airlocked: Bool?
         let files: [CloudFile]?
 
-        func item(_ kind: CloudKind) -> CloudItem {
-            let state = downloadState ?? "Preparing"
+        func item(_ kind: CloudKind, key: String) -> CloudItem {
+            func safe(_ value: String?, fallback: String) -> String {
+                guard let value, !value.containsPrivateLinkOrKey(key) else { return fallback }
+                return value
+            }
+            let state = safe(downloadState, fallback: "Preparing")
+            let cleanFiles = (files ?? []).map { file in
+                guard file.name.containsPrivateLinkOrKey(key) else { return file }
+                let path = String(file.name.prefix { $0 != "?" && $0 != "#" })
+                let suffix = path.isVideo || path.isSubtitle ? "." + path.fileExtension : ""
+                return CloudFile(id: file.id, name: "File \(file.id)\(suffix)", size: file.size, infected: file.infected)
+            }
             let complete = cached == true || downloadFinished == true
-            return CloudItem(id: CloudID(kind: kind, number: id), name: name ?? "\(kind.label) \(id)",
-                             size: size ?? 0, createdAt: createdAt ?? "", progress: min(max(progress ?? 0, 0), 1),
+            return CloudItem(id: CloudID(kind: kind, number: id), name: safe(name, fallback: "\(kind.label) \(id)"),
+                             size: size ?? 0, createdAt: safe(createdAt, fallback: ""), progress: min(max(progress ?? 0, 0), 1),
                              speed: Int64(min(max(downloadSpeed ?? 0, 0), 1e15)), state: state,
-                             available: downloadPresent ?? complete, files: files ?? [], airlocked: airlocked ?? false,
-                             torrentHash: kind == .torrent ? hash?.lowercased() : nil)
+                             available: downloadPresent ?? complete, files: cleanFiles, airlocked: airlocked ?? false,
+                             torrentHash: kind == .torrent ? hash.flatMap { SourceInput.validHash($0) ? $0.lowercased() : nil } : nil)
         }
     }
 }

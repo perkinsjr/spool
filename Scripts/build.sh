@@ -7,6 +7,9 @@ swift build --disable-keychain -c "$config"
 products="$(swift build --disable-keychain -c "$config" --show-bin-path)"
 app="$PWD/dist/Spool.app"
 if [[ "$config" == "debug" ]]; then app="$PWD/.build/qa/Spool.app"; fi
+if [[ -n "${SPOOL_PROVISIONING_PROFILE:-}" ]]; then
+  app="$PWD/.build/development/$config/Spool.app"
+fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 if [[ ! -e .build/Spool.icns || Scripts/Icon.swift -nt .build/Spool.icns || Sources/Spool/Views/BrandPaths.swift -nt .build/Spool.icns ]]; then
   swiftc Scripts/Icon.swift Sources/Spool/Views/BrandPaths.swift -o .build/IconGenerator
@@ -26,6 +29,11 @@ else
   xcrun strip -S "$app/Contents/MacOS/Spool"
 fi
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - --timestamp=none "$app"
+if [[ -n "${SPOOL_PROVISIONING_PROFILE:-}" ]]; then
+  python3 Scripts/sign-mac.py "$app" "$SPOOL_PROVISIONING_PROFILE"
+else
+  rm -f "$app/Contents/embedded.provisionprofile"
+  codesign --force --sign - --timestamp=none "$app"
+fi
 codesign --verify --deep --strict --verbose=2 "$app"
 echo "$app"

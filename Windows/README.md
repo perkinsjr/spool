@@ -66,12 +66,22 @@ Spool adds a shared season pack once and saves the matching episodes individuall
 
 Use the speech-bubble control to switch audio tracks or subtitles, turn subtitles off or load a subtitle file. Use the speed control for 0.5× through 2× playback. If you have sound but no picture, enable **Settings → Playback → Use software decoding and video output**, then reopen the video.
 
+## Sign-in and app lock
+
+Upgrading from 1.2.0 keeps your saved login. Spool 1.3.0 lets you choose how long to stay signed in.
+
+- **Remember me on this PC** starts off for both browser and API-key sign-in. Leave it off to keep the key in the running app only. Closing Spool ends that session. Reconnect to resume TorBox transfers.
+- If you opt in, [Windows Data Protection (DPAPI)](https://learn.microsoft.com/en-us/dotnet/standard/security/how-to-use-data-protection) encrypts the key for the current Windows account in `%LOCALAPPDATA%\Spool\TorBox.bin`. Spool never falls back to plaintext. The portable app uses this same per-user location.
+- Turn off **Remember me** in **Settings → Security** to remove the saved key without ending your current session. **Disconnect** also signs you out locally and pauses TorBox transfers. If the saved key is unreadable, Settings offers **Remove saved login**. Rotate an exposed key in TorBox.
+- On Windows 11, enable **Lock Spool on launch** to require Windows Hello before opening the library, restoring TorBox or starting transfers. Set up a PIN, face or fingerprint under **Windows Settings → Accounts → Sign-in options** first. Changing the lock also requires verification. Cancelling keeps Spool locked. The preference is kept in `%LOCALAPPDATA%\Spool\AppLock` and `HKEY_CURRENT_USER\Software\Spool`. Both store only the lock setting.
+- Windows 10 22H2 supports session-only sign-in and DPAPI. The [desktop Windows Hello prompt](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync) requires Windows 11. If Hello becomes unavailable after enabling the lock, restore your Windows sign-in options to unlock Spool.
+- The app lock guards the Spool interface. A program running as your Windows user may be able to decrypt DPAPI data or change your settings. Downloaded videos and the library file are ordinary local files. Use separate Windows accounts on a shared PC and lock the screen when you step away.
+
 ## Transfers and privacy
 
 - The default download folder is **Videos → Spool**. Change it in Settings for future transfers. Spool runs up to two local transfers at a time while open. It resumes interrupted transfers on launch when possible. Paused transfers wait for **Resume**. Cancel removes only the partial file. Spool has no command to delete downloads from your TorBox account.
 - For a failed TorBox download, choose **Downloads → To PC → Check link**. Spool requests a fresh signed link and verifies its file size with a one-byte range request. The job stays paused after verification. Choose **Resume** to save it, or **Retry** to immediately request a new link and start copying.
 - A signed URL may contain your login token. The app keeps it in memory and checks every TorBox file URL and redirect against [TorBox’s published CDN domains](https://support.torbox.app/en/articles/13181686-accessing-torbox-with-nextdns). File requests use HTTPS. If a download address is blocked, check your TorBox CDN selection.
-- The TorBox key is encrypted with [Windows data protection](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.protecteddata) for the current Windows user in `%LOCALAPPDATA%\Spool\TorBox.bin`. Other programs running as that user may be able to decrypt it. **Settings → Disconnect** removes this key and pauses TorBox transfers. Reconnect the same account to resume them.
 - `%LOCALAPPDATA%\Spool\Library.json` contains the watchlist, local paths, queue, download folder and playback positions. The app caches public artwork in the nearby Artwork folder. Preferences, local videos and progress stay on this PC. No Mac login or Mac library is included.
 - Searches go to Cinemeta and Internet Archive. Public title and episode IDs go to Torrentio. Images come from MetaHub and Internet Archive. When signed in, TorBox receives torrent hashes for cache checks and sources you submit. Availability varies by source, region and TorBox plan.
 - See the [TorBox authentication](https://api-docs.torbox.app/docs/authentication), [torrent](https://api-docs.torbox.app/docs/torrents) and [web download](https://api-docs.torbox.app/docs/web-downloads) documentation and the included [acknowledgements](Spool/Notices/Acknowledgements.txt).
@@ -103,6 +113,12 @@ dotnet run --project Tests -c Release -- --cdn
 ```
 
 The live check uses public listings, a W3C sample video and a TorBox sign-in code left unapproved. The CDN check downloads a public 100 MiB TorBox test file and resumes a half copy, using about 150 MiB of traffic. Neither test uses your account.
+
+On Windows, the `security` smoke check uses a disposable DPAPI credential, a simulated TorBox account and scripted verification outcomes. It checks the lock and sign-in controls without media files or a Windows Hello prompt.
+
+```powershell
+dotnet run --project Smoke -c Release -r win-x64 -- ..\security-results . security
+```
 
 The separate `Smoke` project checks the actual windows with a temporary library, audio explicitly disabled and no saved user account. Its `cloud` mode uses a simulated TorBox service. The `series` check selects a TV episode and saves a public W3C trailer without playing it. `all` exercises public browsing, muted video playback and automatic episode changes. Use the [W3C trailer](https://media.w3.org/2010/05/bunny/trailer.mp4) and the [IETF Matroska fixture](https://github.com/ietf-wg-cellar/matroska-test-files/blob/master/test_files/test5.mkv) as `trailer.mp4` and `test5.mkv` in a samples folder.
 

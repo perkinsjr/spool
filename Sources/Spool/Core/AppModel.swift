@@ -45,7 +45,11 @@ enum Panel: Identifiable {
     private let credentials: any CredentialStore
     let fileDownload: any FileDownloading
     let store: LibraryStore
-    var state: LibraryState
+    let appLock: AppLock
+    var state = LibraryState()
+    var canRememberLogin: Bool { credentials.canSave }
+    private var needsSignedBuild: Bool { state.hasLogin && state.protectedLogin == true && !canRememberLogin }
+    private let signedBuildRequired = SpoolError("Use the signed copy of Spool to open or remove this protected login.")
     private var canWrite = true
 
     var page: Page = .discover
@@ -83,12 +87,18 @@ enum Panel: Identifiable {
 
     init(catalog: Catalog = Catalog(), service: any CloudService = TorBox(),
          credentials: any CredentialStore = LoginKeychain(), fileDownload: any FileDownloading = FileDownload(),
-         store: LibraryStore = LibraryStore()) {
+         store: LibraryStore = LibraryStore(), appLock: AppLock? = nil) {
         self.catalog = catalog
         self.service = service
         self.credentials = credentials
         self.fileDownload = fileDownload
         self.store = store
+        self.appLock = appLock ?? AppLock(directory: store.directory,
+            protectedPreference: credentials is LoginKeychain ? KeychainItem.lockPreference : nil)
+        if !self.appLock.locked { loadLibrary() }
+    }
+
+    private func loadLibrary() {
         do {
             self.state = try store.load()
         } catch {
@@ -103,47 +113,81 @@ enum Panel: Identifiable {
     }
 
     func save() {
-        guard canWrite else { return }
+        guard !appLock.locked, canWrite else { return }
         do { try store.write(state) }
         catch { alert = "Couldn’t save changes to your library. Check available space and access to \(store.directory.path)." }
     }
 
     func start() async {
         guard !started else { return }
+        if appLock.locked {
+            guard await appLock.unlock() else { return }
+            loadLibrary()
+        }
         started = true
         scheduleTransfers()
         if state.hasLogin { await restore() }
     }
 
     func restore() async {
-        guard !restoring, profile == nil else { return }
+        guard !appLock.locked, state.hasLogin, !restoring, profile == nil else { return }
         restoring = true
         defer { restoring = false }
         let id = generation
         do {
+            guard !needsSignedBuild else { throw signedBuildRequired }
             let store = credentials
-            guard let saved = try await Task.detached(operation: { try store.read() }).value else {
+            let token = try await Task.detached(operation: { try store.read() }).value
+            guard id == generation, !Task.isCancelled else { return }
+            guard let saved = token else {
                 state.hasLogin = false
+                state.protectedLogin = nil
                 save()
                 return
             }
+            if canRememberLogin, state.protectedLogin != true {
+                state.protectedLogin = true
+                save()
+            }
             let profile = try await service.account(saved)
-            guard id == generation else { return }
+            guard id == generation, !Task.isCancelled else { return }
             activate(profile, key: saved)
         } catch {
             if id == generation { connectionIssue = HTTP.friendly(error) }
         }
     }
 
-    func connect(_ token: String) async throws {
+    func connect(_ token: String, remember: Bool) async throws {
+        guard !appLock.locked, !restoring else { throw SpoolError("Finish unlocking or reconnecting Spool first.") }
+        guard !needsSignedBuild else { throw signedBuildRequired }
+        let id = generation
         let value = token.trimmed
         guard !value.isEmpty, !value.contains(where: \.isWhitespace), value.utf8.count < 2048 else {
             throw SpoolError("Paste your TorBox API key.")
         }
         let user = try await service.account(value)
         try Task.checkCancellation()
-        try credentials.save(value)
+        guard generation == id else { throw CancellationError() }
+        try storeLogin(value, remember: remember)
         activate(user, key: value)
+    }
+
+    private func storeLogin(_ value: String, remember: Bool) throws {
+        if remember {
+            try credentials.save(value)
+        } else if state.hasLogin {
+            try credentials.clear()
+        }
+        state.hasLogin = remember
+        state.protectedLogin = remember ? true : nil
+    }
+
+    func setRememberLogin(_ remember: Bool) {
+        guard let key, state.hasLogin != remember else { return }
+        do {
+            try storeLogin(key, remember: remember)
+            save()
+        } catch { alert = HTTP.friendly(error) }
     }
 
     private func activate(_ user: Account, key token: String) {
@@ -151,7 +195,6 @@ enum Panel: Identifiable {
         profile = user
         key = token
         connectionIssue = nil
-        state.hasLogin = true
         save()
         scheduleTransfers()
         polling?.cancel()
@@ -167,7 +210,11 @@ enum Panel: Identifiable {
     }
 
     func disconnect() {
-        do { try credentials.clear() }
+        guard !appLock.locked, !restoring else { return }
+        do {
+            guard !needsSignedBuild else { throw signedBuildRequired }
+            if state.hasLogin { try credentials.clear() }
+        }
         catch { alert = HTTP.friendly(error); return }
         endSession(reconnect: false)
         toast("Disconnected from TorBox")
@@ -194,7 +241,10 @@ enum Panel: Identifiable {
         }
         profile = nil
         key = nil
-        state.hasLogin = reconnect
+        if !reconnect {
+            state.hasLogin = false
+            state.protectedLogin = nil
+        }
         cloud.removeAll()
         pageSize = 100
         refreshing = false
@@ -264,6 +314,7 @@ enum Panel: Identifiable {
     }
 
     func openFiles(_ urls: [URL]) {
+        guard !appLock.locked else { return }
         if let file = urls.first(where: { $0.isFileURL && $0.pathExtension.lowercased() == "torrent" }) {
             panel = .add(Submission(release: Release(input: .torrent(file), name: file.lastPathComponent), selection: Selection()))
         } else { importMovies(urls, playFirst: urls.count == 1) }

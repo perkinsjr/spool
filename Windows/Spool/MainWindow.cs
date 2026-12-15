@@ -24,7 +24,8 @@ internal sealed partial class MainWindow : Window
     private readonly Button backButton;
     private readonly Button clearButton;
     private readonly TextBlock shortcut;
-    private readonly Control shell;
+    private readonly Control shell, workspace;
+    private readonly bool helloAvailable;
     private readonly Stack<Route> history = new();
     private Route route = new(Page.Discover);
     private CancellationTokenSource loading = new(), typing = new(), dialog = new(), notification = new();
@@ -37,12 +38,17 @@ internal sealed partial class MainWindow : Window
     private string? sidebarSignature;
     private readonly Dictionary<Guid,Action> progressViews = [];
 
-    public MainWindow(Network network, string directory, string[] arguments, ICredentials? credentials = null, bool silent = false)
+    public MainWindow(Network network, string directory, string[] arguments, ICredentials? credentials = null, bool silent = false,
+        Func<string,Task<bool>>? verify = null)
     {
         this.network = network;
         this.silent = silent;
         args = arguments;
-        session = new Session(network,new LibraryStore(directory),credentials ?? new WindowsCredentials(directory));
+        helloAvailable = verify != null || OperatingSystem.IsWindowsVersionAtLeast(10,0,22000);
+        // Temporary smoke profiles never read or change real Windows preferences.
+        var preference = helloAvailable && directory == LibraryStore.DefaultDirectory ? new WindowsLaunchPreference() : null;
+        session = new Session(network,new LibraryStore(directory),credentials ?? new WindowsCredentials(directory),
+            verify ?? VerifyWithHello,preference);
         art = new(network,directory);
         Title = "Spool";
         Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://Spool/Assets/Spool.ico")));
@@ -88,7 +94,8 @@ internal sealed partial class MainWindow : Window
         overlay.IsVisible = playerHost.IsVisible = toast.IsVisible = false;
         toast.IsHitTestVisible = false;
         toast.Align(HorizontalAlignment.Center,VerticalAlignment.Bottom).MarginOf(22,0,22,30);
-        Content = Box(Layers(shell,playerHost,overlay,toast),Bg);
+        workspace = Box(Layers(shell,playerHost,overlay,toast),Bg);
+        Content = session.Lock.Locked ? UnlockView() : workspace;
         session.Changed += Update;
         session.Notification += Toast;
         session.ProgressChanged += t => { if (progressViews.TryGetValue(t.Id,out var view)) view(); };
@@ -104,26 +111,53 @@ internal sealed partial class MainWindow : Window
         };
         SizeChanged += (_,_) => { if (started && !playerHost.IsVisible) { resize.Stop(); resize.Start(); } };
         AddHandler(KeyDownEvent,Shortcut,RoutingStrategies.Tunnel);
-        DragDrop.SetAllowDrop(this,true);
         AddHandler(DragDrop.DragOverEvent,(_,e) =>
         {
-            e.DragEffects = e.DataTransfer.TryGetFiles()?.Any() == true ? DragDropEffects.Copy : DragDropEffects.None;
+            e.DragEffects = started && e.DataTransfer.TryGetFiles()?.Any() == true ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
         });
         AddHandler(DragDrop.DropEvent,(_,e) =>
         {
+            if (!started) { e.Handled=true; return; }
             var files = e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).OfType<string>().ToArray();
             if (files?.Length > 0) Receive(files);
             e.Handled = true;
         });
-        Opened += (_,_) => Start();
+        Opened += async (_,_) => await Start();
         Closing += ClosingWindow;
         Closed += (_,_) => network.Dispose();
     }
 
-    private void Start()
+    private Control UnlockView(string? message = null)
     {
+        var hint = Copy(message ?? "Verify your identity with Windows Hello to open Spool.");
+        hint.TextAlignment = TextAlignment.Center;
+        var retry = Btn("Unlock Spool",() => _ = Start(),style:"primary");
+        retry.IsDefault = true;
+        retry.IsEnabled = message != null;
+        var view = Stack(18,Logo().Centered(),Txt("Spool is locked",26,Ink,Bold).Centered(),hint,
+            Row(10,Btn("Quit",Close),retry).Centered());
+        view.Width = 380;
+        return view.Centered();
+    }
+
+    private async Task Start()
+    {
+        if (started || closing || session.Lock.Verifying) return;
+        if (session.Lock.Locked)
+        {
+            Content = UnlockView();
+            try { await session.Unlock(Lifetime); }
+            catch (Exception e)
+            {
+                if (!closing) Content = UnlockView(UserError.Explain(e));
+                return;
+            }
+            if (closing || session.Lock.Locked) return;
+            Content = workspace;
+        }
         started = true;
+        DragDrop.SetAllowDrop(this,true);
         art.Prune();
         polling.Start();
         Draw();
@@ -142,7 +176,7 @@ internal sealed partial class MainWindow : Window
         try
         {
             if (playerHost.IsVisible) await StopPlayback();
-            await session.Shutdown();
+            if (started) await session.Shutdown();
         }
         finally { finished = true; Dispatcher.UIThread.Post(Close); }
     }
@@ -275,7 +309,7 @@ internal sealed partial class MainWindow : Window
             if (route.Page == Page.Search) Back();
             return;
         }
-        if (input == route.Query || !Source.IsSearch(input)) return;
+        if (input == route.Query || !session.IsTitleSearch(input)) return;
         try { await Task.Delay(340,typing.Token); SearchNow(); }
         catch (OperationCanceledException) { }
     }
@@ -283,11 +317,12 @@ internal sealed partial class MainWindow : Window
     {
         var input = search.Text?.Trim() ?? "";
         if (input == "" || overlay.IsVisible || playerHost.IsVisible) return;
-        if (!Source.IsSearch(input)) { AddLink(input); return; }
+        if (!session.IsTitleSearch(input)) { AddLink(input); return; }
         if (input != route.Query) { searchTab = 0; Go(Page.Search,input,push:true); }
     }
     private void Shortcut(object? sender, KeyEventArgs e)
     {
+        if (!started || closing) return;
         if (overlay.IsVisible)
         {
             if (e.Key == Key.Escape) { Dismiss(); e.Handled=true; }
@@ -330,7 +365,7 @@ internal sealed partial class MainWindow : Window
         if (closing) return;
         if (WindowState == WindowState.Minimized) WindowState=WindowState.Normal;
         if (!silent) Activate();
-        if (files.Length == 0) return;
+        if (!started || files.Length == 0) return;
         try
         {
             if (playerHost.IsVisible) await StopPlayback();

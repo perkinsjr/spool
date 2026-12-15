@@ -1,5 +1,26 @@
 import SwiftUI
 
+struct UnlockView: View {
+    let lock: AppLock
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 18) {
+            BrandMark().frame(width: 54, height: 54)
+            Text("Spool is locked").font(.system(size: 26, weight: .bold))
+            Text(lock.problem ?? "Use Touch ID or your Mac password to open Spool.")
+                .foregroundStyle(Color.soft).multilineTextAlignment(.center).frame(maxWidth: 365)
+            HStack(spacing: 12) {
+                Button("Quit") { NSApp.terminate(nil) }.buttonStyle(ActionStyle(.secondary))
+                Button(action: retry) {
+                    if lock.verifying { ProgressView().controlSize(.small).frame(width: 105) }
+                    else { Label("Unlock Spool", systemImage: "lock.open") }
+                }.buttonStyle(ActionStyle(.primary)).disabled(lock.verifying).keyboardShortcut(.defaultAction)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.ink.ignoresSafeArea())
+    }
+}
+
 struct PanelHeading: View {
     @Environment(\.dismiss) private var dismiss
     var title: String
@@ -33,6 +54,7 @@ struct ConnectPanel: View {
 struct SignInView: View {
     @Environment(AppModel.self) private var model
     @State private var usingKey = false
+    @State private var remember = false
     @State private var token = ""
     @State private var problem: String?
     @State private var grant: DeviceGrant?
@@ -79,6 +101,11 @@ struct SignInView: View {
                         .onSubmit { if !signingIn && !token.trimmed.isEmpty { start() } }
                         .disabled(signingIn)
                 }
+                if model.canRememberLogin {
+                    Toggle("Remember me on this Mac", isOn: $remember)
+                        .toggleStyle(.checkbox).font(.system(size: 14, weight: .medium))
+                        .disabled(signingIn || model.restoring)
+                }
                 if let problem { InlineError(message: problem) }
                 Button { start() } label: {
                     HStack(spacing: 9) {
@@ -94,7 +121,9 @@ struct SignInView: View {
             }
             HStack(alignment: .top, spacing: 7) {
                 Image(systemName: "lock.fill").font(.system(size: 11)).padding(.top, 1)
-                Text("Spool stores your TorBox key in macOS Keychain. Disconnect in Settings to remove it.")
+                Text(remember ? "Your key stays in the Data Protection Keychain on this Mac. Disconnect in Settings to remove it." :
+                    model.state.hasLogin ? "Signing in for this session removes your saved login. You’ll sign in again after quitting Spool." :
+                    "Session only. Spool forgets your key when you quit.")
                     .fixedSize(horizontal: false, vertical: true)
             }.font(.system(size: 12)).foregroundStyle(Color.muted)
         }.onDisappear { reset() }
@@ -113,9 +142,11 @@ struct SignInView: View {
         guard !signingIn else { return }
         signingIn = true
         problem = nil
+        let manualKey = usingKey ? token : nil
+        token = ""
         login = Task {
             do {
-                if usingKey { try await model.connect(token) }
+                if let manualKey { try await model.connect(manualKey, remember: remember) }
                 else {
                     let device = try await model.service.startDevice()
                     try Task.checkCancellation()
@@ -128,7 +159,7 @@ struct SignInView: View {
                         try await Task.sleep(for: .seconds(min(60, max(2, device.interval))))
                         guard Date.now < expires else { break }
                         if let key = try await model.service.redeemDevice(device) {
-                            try await model.connect(key)
+                            try await model.connect(key, remember: remember)
                             approved = true
                             break
                         }
@@ -166,13 +197,14 @@ struct SettingsView: View {
                         }
                         Spacer()
                         if model.profile != nil || model.state.hasLogin {
-                            Button("Disconnect") { disconnect = true }.buttonStyle(ActionStyle(.danger, compact: true))
+                            Button("Disconnect") { disconnect = true }.buttonStyle(ActionStyle(.danger, compact: true)).disabled(model.restoring)
                         }
                         if model.profile == nil {
                             Button("Connect TorBox") { model.panel = .connect }.buttonStyle(ActionStyle(.primary, compact: true))
                         }
                     }.plate()
                 }
+                SecuritySettings()
                 VStack(alignment: .leading, spacing: 11) {
                     Text("Downloads").eyebrow()
                     VStack(alignment: .leading, spacing: 17) {
@@ -205,7 +237,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 11) {
                         HStack(spacing: 9) {
                             BrandMark().frame(width: 22, height: 22)
-                            Text("Spool 1.2.0").font(.headline)
+                            Text("Spool 1.3.0").font(.headline)
                         }
                         Text("Search uses Cinemeta and Internet Archive. Opening a title looks up torrent sources on Torrentio using its public ID. TorBox handles cloud downloads. Local playback uses mpv.")
                         Text("Only download media you’re authorized to use. Spool keeps your watchlist, playback history, and queue on this Mac.")
@@ -226,6 +258,56 @@ struct SettingsView: View {
             Button("Disconnect", role: .destructive) { model.disconnect() }
         } message: {
             Text("This removes the saved key and pauses transfers from TorBox. Your videos and cloud files stay where they are.")
+        }
+    }
+}
+
+struct SecuritySettings: View {
+    @Environment(AppModel.self) private var model
+    private var lock: AppLock { model.appLock }
+
+    private var storageDescription: String {
+        if model.state.hasLogin {
+            return model.state.protectedLogin == true ?
+                "Your key stays in the Data Protection Keychain on this Mac." :
+                "Your previous login is in the Mac login Keychain."
+        }
+        return "Session only. Spool forgets your key when you quit."
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11) {
+            Text("Security").eyebrow()
+            VStack(alignment: .leading, spacing: 17) {
+                if model.profile != nil {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Remember me on this Mac").font(.headline)
+                            Text(storageDescription).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                        }
+                        Spacer()
+                        if model.canRememberLogin || model.state.hasLogin {
+                            Toggle("Remember me on this Mac", isOn: Binding(
+                                get: { model.state.hasLogin }, set: { model.setRememberLogin($0) }))
+                                .toggleStyle(.switch).labelsHidden()
+                        }
+                    }
+                    Divider()
+                }
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Lock Spool on launch").font(.headline)
+                        Text("Use Touch ID or your Mac password before opening your library or restoring TorBox.")
+                            .foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer()
+                    if lock.verifying { ProgressView().controlSize(.small) }
+                    Toggle("Lock Spool on launch", isOn: Binding(
+                        get: { lock.enabled }, set: { value in Task { await lock.setEnabled(value) } }))
+                        .toggleStyle(.switch).labelsHidden().disabled(lock.verifying)
+                }
+                if let problem = lock.problem { InlineError(message: problem) }
+            }.plate()
         }
     }
 }

@@ -92,6 +92,7 @@ public sealed class LibraryStore(string directory)
 {
     public static string DefaultDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Spool");
     public string FilePath => Path.Combine(directory,"Library.json");
+    internal string DataDirectory => directory;
     public string? Warning { get; private set; }
     private bool canWrite = true;
 
@@ -167,9 +168,12 @@ public sealed class WindowsCredentials(string directory) : ICredentials
     private string Pathname => Path.Combine(directory,"TorBox.bin");
     public string? Load()
     {
-        if (!File.Exists(Pathname)) return null;
+        byte[] encrypted;
+        try { encrypted = File.ReadAllBytes(Pathname); }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException();
-        var bytes = ProtectedData.Unprotect(File.ReadAllBytes(Pathname),null,DataProtectionScope.CurrentUser);
+        var bytes = ProtectedData.Unprotect(encrypted,null,DataProtectionScope.CurrentUser);
         try { return Encoding.UTF8.GetString(bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
@@ -180,5 +184,11 @@ public sealed class WindowsCredentials(string directory) : ICredentials
         try { LibraryStore.AtomicWrite(Pathname,ProtectedData.Protect(bytes,null,DataProtectionScope.CurrentUser)); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
-    public void Forget() { if (File.Exists(Pathname)) File.Delete(Pathname); }
+    public void Forget()
+    {
+        // File.Exists also returns false on access errors. Never claim a
+        // successful disconnect when Windows denied removal.
+        try { File.Delete(Pathname); }
+        catch (DirectoryNotFoundException) { }
+    }
 }

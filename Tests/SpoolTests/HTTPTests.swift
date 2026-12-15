@@ -105,7 +105,7 @@ private func tempFolder() throws -> URL {
             default: throw SpoolError("Unexpected call")
             }
         }
-        try await model.connect(testKey)
+        try await model.connect(testKey, remember: true)
         #expect(credential.read() == testKey)
         let sources: [SourceInput] = [.magnet("magnet:?xt=urn:btih:\(testHash)"),
                                       .direct(URL(string: "https://source.example/redirect?token=private")!)]
@@ -316,7 +316,7 @@ private func tempFolder() throws -> URL {
             default: throw SpoolError("Unexpected call")
             }
         }
-        try await model.connect(testKey)
+        try await model.connect(testKey, remember: true)
         try await model.checkLink(transfer)
         #expect(model.state.transfers.first?.phase == .paused)
         #expect(model.state.transfers.first?.problem == nil)
@@ -336,6 +336,41 @@ private func tempFolder() throws -> URL {
             #expect(!HTTP.friendly(error).contains(testKey))
             #expect((error as? BoxError)?.status == 401)
         }
+    }
+
+    @Test func echoedCredentialsAndSignedLinksStayPrivate() async throws {
+        let privateURL = "https://edge.tb-cdn.io/\(testKey.asComponent)/Movie.mkv?sig=private"
+        MockProtocol.handle = { request, _ in
+            if request.url?.lastPathComponent == "me" { return ok(#"{"id":20,"email":"\#(testKey)"}"#) }
+            let entry = #"{"id":7,"name":"\#(privateURL)","download_state":"\#(testKey)","created_at":"token=private","files":[{"id":3,"name":"\#(privateURL)","size":12},{"id":4,"name":"\#(testKey.asComponent).mp4","size":8}]}"#
+            return request.url?.lastPathComponent == "myitem" ? ok(entry) : ok("[\(entry)]")
+        }
+        let service = api()
+        #expect(try await service.account(testKey).email == nil)
+        let batch = try await service.page(.web, offset: 0, limit: 1, key: testKey)
+        let web = try #require(batch.first)
+        #expect(web.name == "Web download 7" && web.state == "Preparing" && web.createdAt.isEmpty)
+        #expect(web.files.map(\.leaf) == ["File 3.mkv", "File 4.mp4"])
+        #expect(try await service.item(web.id, key: testKey) == web)
+        #expect(!HTTP.friendly(BoxError(code: "SECRET_1234", status: 400)).contains("SECRET_1234"))
+        for input in [testKey, testKey.asComponent, privateURL.asComponent, "token=private", "Bearer abc", UUID().uuidString] {
+            #expect(!SourceInput.isTitleSearch(input, key: testKey))
+        }
+    }
+
+    @Test func privateURLsCannotBeWrittenToLibrary() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = LibraryStore(directory: folder)
+        let origin = RemoteFileID(user: 1, item: CloudID(kind: .web, number: 1), file: 4)
+        let link = URL(string: "https://edge.tb-cdn.io/signed.mkv?token=private")!
+        var state = LibraryState()
+        state.transfers.append(Transfer(origin: origin, publicSource: link, filename: "Film.mkv",
+                                        expectedSize: 18, folder: folder, selection: Selection()))
+        #expect(throws: SpoolError.self) { try store.write(state) }
+        state.transfers[0].origin = nil
+        #expect(throws: SpoolError.self) { try store.write(state) }
+        #expect(!FileManager.default.fileExists(atPath: store.file.path))
     }
 
     @Test func resumptionAndFilenameCollision() async throws {
@@ -465,7 +500,7 @@ extension HTTPTests {
             default: throw SpoolError("Unexpected season call")
             }
         }
-        try await model.connect(testKey)
+        try await model.connect(testKey, remember: true)
         let origin = RemoteFileID(user: 23, item: CloudID(kind: .torrent, number: 99), file: 3)
         model.state.transfers.append(Transfer(origin: origin, filename: "Fifth.mkv", expectedSize: 6, folder: folder,
                                                selection: Selection(title: title, episode: episodes[4]), phase: .paused))
@@ -501,7 +536,7 @@ extension HTTPTests {
         let json = try String(contentsOf: model.store.file, encoding: .utf8)
         #expect(!json.contains(testKey) && !json.contains(testHash) && !json.contains(cold))
         model.disconnect()
-        try await model.connect(testKey)
+        try await model.connect(testKey, remember: true)
         await #expect(throws: SpoolError.self) { try await model.submitSeason(plan, automatic: true, progress: { _ in }) }
     }
 }
@@ -533,7 +568,7 @@ extension HTTPTests {
             default: throw SpoolError("Unexpected call")
             }
         }
-        try await model.connect(testKey)
+        try await model.connect(testKey, remember: true)
         let episodes = (1...3).map { Episode(season: 0, number: $0, name: "") }
         let season = Season(TitleDetails(title: Title.spotlight[1], episodes: episodes), number: 0)
         #expect(season.name == "Specials")

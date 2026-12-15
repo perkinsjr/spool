@@ -61,7 +61,8 @@ public sealed class TorBox(Network network)
     public async Task<Account> Verify(string key, CancellationToken ct)
     {
         var data = await Request("user/me?settings=false&download_stats=false&referral=false",ct,key).ConfigureAwait(false);
-        return new(data.Number("id") ?? throw new UserError("TorBox didn’t identify this account."),data.Text("email"));
+        var email = data.Text("email");
+        return new(data.Number("id") ?? throw new UserError("TorBox didn’t identify this account."),Source.PrivateText(email,key) ? "" : email);
     }
 
     public async Task<CloudId> Add(Source input, string key, CancellationToken ct, bool cachedOnly = false)
@@ -107,13 +108,13 @@ public sealed class TorBox(Network network)
     {
         var data = await Request($"{Endpoint(kind)}/mylist?bypass_cache=true&files=true&offset={offset}&limit=100",ct,key).ConfigureAwait(false);
         if (data.ValueKind != JsonValueKind.Array) throw new UserError("TorBox didn’t return its file list.");
-        return data.Array().Select(row => CloudItem.Parse(kind,row)).ToArray();
+        return data.Array().Select(row => CloudItem.Parse(kind,row,key)).ToArray();
     }
 
     public async Task<CloudItem> Item(CloudId id, string key, CancellationToken ct)
     {
         var row = await Request($"{Endpoint(id.Kind)}/myitem?id={id.Number}&bypass_cache=true&files=true",ct,key).ConfigureAwait(false);
-        var item = CloudItem.Parse(id.Kind,row);
+        var item = CloudItem.Parse(id.Kind,row,key);
         return item.Id == id ? item : throw new UserError("TorBox returned a different item. Refresh Downloads.");
     }
 
