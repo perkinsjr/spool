@@ -31,6 +31,7 @@ public sealed class Transfer
 
 public sealed class Movie
 {
+    public Guid Id { get; init; } = Guid.NewGuid();
     public required string Path { get; init; }
     public RemoteFile? Origin { get; init; }
     public Selection Selection { get; init; } = new();
@@ -40,12 +41,14 @@ public sealed class Movie
     public DateTimeOffset? Played { get; set; }
     public bool Finished { get; set; }
     [JsonIgnore] public string Name => Selection.Film == null ? System.IO.Path.GetFileNameWithoutExtension(Path) : Selection.DisplayName;
+    [JsonIgnore] public string PlaybackTitle => LocalLibrary.Identify(this) is {} info ? Format.Join(info.Show,info.Episode.Code) : Name;
     [JsonIgnore] public bool Resume => Position >= 3 && !Finished;
     [JsonIgnore] public double Progress => Finished ? 1 : Duration > 0 ? Math.Clamp(Position / Duration,0,1) : 0;
 }
 
-public sealed class Library
+public sealed partial class Library
 {
+    public List<Guid> PlayQueue { get; init; } = [];
     public List<Film> Watchlist { get; init; } = [];
     public List<Movie> Movies { get; init; } = [];
     public List<Pending> Pending { get; init; } = [];
@@ -65,6 +68,12 @@ public sealed class Library
         }
     }
 
+    public void Remove(Movie movie)
+    {
+        Movies.Remove(movie);
+        PlayQueue.Remove(movie.Id);
+    }
+
     public Movie Import(string path, Selection? selection = null, RemoteFile? origin = null)
     {
         path = Path.GetFullPath(path);
@@ -72,7 +81,8 @@ public sealed class Library
         var existing = Movies.FirstOrDefault(m => string.Equals(m.Path,path,StringComparison.OrdinalIgnoreCase));
         if (existing != null) return existing;
         var movie = new Movie { Path = path, Bytes = new FileInfo(path).Length, Selection = selection ?? new(), Origin = origin };
-        if (origin != null) Movies.RemoveAll(m => m.Origin == origin && !File.Exists(m.Path));
+        if (origin != null)
+            foreach (var old in Movies.Where(m => m.Origin == origin && !File.Exists(m.Path)).ToList()) Remove(old);
         Movies.Insert(0,movie);
         return movie;
     }
@@ -113,6 +123,8 @@ public sealed class LibraryStore(string directory)
         {
             var library = JsonSerializer.Deserialize<Library>(File.ReadAllBytes(FilePath)) ?? throw new JsonException();
             Validate(library);
+            var available = library.Movies.Select(m => m.Id).ToHashSet();
+            library.PlayQueue.RemoveAll(id => !available.Remove(id));
             foreach (var t in library.Transfers)
             {
                 if (t.Phase == Phase.Saving) t.Phase = Phase.Queued;

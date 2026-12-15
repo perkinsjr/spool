@@ -32,7 +32,7 @@ struct MainView: View {
             .accessibilityHidden(model.playing != nil)
 
             if let movie = model.playing {
-                PlayerView(movie: movie).id(movie.id).zIndex(5)
+                PlayerView(movie: movie, settings: model.playbackSettings).id(movie.id).zIndex(5)
             }
             if let notice = model.notice, model.playing == nil {
                 VStack {

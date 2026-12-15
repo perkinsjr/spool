@@ -11,12 +11,19 @@ struct MediaTrack: Identifiable, Equatable {
 /// mpv holds the native layer pointer until its renderer has fully shut down.
 private final class RenderingContext: @unchecked Sendable {
     let pointer: OpaquePointer
-    private let layer: CAMetalLayer
-    init(_ pointer: OpaquePointer, layer: CAMetalLayer) {
+    let output: VideoOutput
+    init(_ pointer: OpaquePointer, output: VideoOutput) {
         self.pointer = pointer
-        self.layer = layer
+        self.output = output
     }
     deinit { mpv_terminate_destroy(pointer) }
+}
+
+/// Shared by consecutive players so changing episodes never resets mute, volume or speed.
+@MainActor @Observable final class PlaybackSettings {
+    var muted = false
+    var volume: Double = 85
+    var speed: Double = 1
 }
 
 @MainActor @Observable final class PlaybackEngine {
@@ -32,25 +39,31 @@ private final class RenderingContext: @unchecked Sendable {
     var ended = false
     var loaded = false
     var failure: String?
-    var muted = false
-    var volume: Double = 85
-    var speed: Double = 1
+    private let settings: PlaybackSettings
+    var muted: Bool { settings.muted }
+    var volume: Double { settings.volume }
+    var speed: Double { settings.speed }
     var audioTracks = [MediaTrack]()
     var subtitleTracks = [MediaTrack]()
     var audioID = ""
     var subtitleID = "no"
     var info = ""
 
-    func open(_ movie: LocalMovie, layer: CAMetalLayer) {
+    init(settings: PlaybackSettings = PlaybackSettings()) {
+        self.settings = settings
+    }
+
+    func open(_ movie: LocalMovie, output: VideoOutput) {
         guard handle == nil, failure == nil else { return }
         guard movie.path.isFileURL, movie.path.lastPathComponent.isVideo,
               let mpv = mpv_create() else { failure = "Couldn’t initialize the player."; return }
-        context = RenderingContext(mpv, layer: layer)
+        context = RenderingContext(mpv, output: output)
         let options = [
             "config":"no", "load-scripts":"no", "ytdl":"no", "osc":"no", "input-default-bindings":"no",
             "input-vo-keyboard":"no", "terminal":"no", "osd-level":"0", "keep-open":"yes",
             "vo":"gpu-next", "gpu-api":"vulkan", "gpu-context":"moltenvk", "hwdec":"videotoolbox",
             "sub-auto":"exact", "audio-file-auto":"no", "access-references":"no", "load-unsafe-playlists":"no",
+            "mute": muted ? "yes" : "no", "speed": "\(speed)",
             "volume":"\(Int(volume))", "volume-max":"100", "idle":"yes", "stop-screensaver":"yes",
         ]
         for (name, value) in options { mpv_set_option_string(mpv, name, value) }
@@ -59,16 +72,18 @@ private final class RenderingContext: @unchecked Sendable {
             WindowCheck.player = self
             mpv_set_option_string(mpv, "mute", "yes")
             mpv_set_option_string(mpv, "ao", "null")
-            muted = true
+            settings.muted = true
         }
         #endif
-        var address = Int64(Int(bitPattern: Unmanaged.passUnretained(layer).toOpaque()))
+        var address = Int64(Int(bitPattern: Unmanaged.passUnretained(output.layer).toOpaque()))
         guard mpv_set_option(mpv, "wid", MPV_FORMAT_INT64, &address) >= 0, mpv_initialize(mpv) >= 0 else {
             failure = "Couldn’t start the video renderer."
             close()
             return
         }
         mpv_observe_property(mpv, 1, "track-list", MPV_FORMAT_NONE)
+        mpv_observe_property(mpv, 2, "osd-dimensions", MPV_FORMAT_NONE)
+        mpv_hook_add(mpv, 0, "on_preloaded", 50)
         resumeTime = movie.canResume ? movie.position : 0
         let result = command(["loadfile", movie.path.path, "replace"])
         if result < 0 { failure = "Couldn’t open this file."; close(); return }
@@ -90,6 +105,7 @@ private final class RenderingContext: @unchecked Sendable {
     func close() {
         timer?.cancel()
         timer = nil
+        if loaded && !paused { set("pause", "yes") }
         saveProgress()
         checkPoint = nil
         setActivity(false)
@@ -118,6 +134,11 @@ private final class RenderingContext: @unchecked Sendable {
         guard let handle else { return }
         while let event = mpv_wait_event(handle, 0)?.pointee, event.event_id != MPV_EVENT_NONE {
             switch event.event_id {
+            case MPV_EVENT_HOOK:
+                if let hook = event.data?.assumingMemoryBound(to: mpv_event_hook.self).pointee {
+                    prepareVideoOutput()
+                    mpv_hook_continue(handle, hook.id)
+                }
             case MPV_EVENT_FILE_LOADED:
                 loaded = true
                 duration = number("duration") ?? 0
@@ -133,6 +154,7 @@ private final class RenderingContext: @unchecked Sendable {
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "  ·  ")
             case MPV_EVENT_PROPERTY_CHANGE:
                 if event.reply_userdata == 1 && loaded { updateTracks() }
+                if event.reply_userdata == 2 { updatePictureSize() }
             case MPV_EVENT_END_FILE:
                 if let end = event.data?.assumingMemoryBound(to: mpv_event_end_file.self).pointee, end.reason == MPV_END_FILE_REASON_ERROR {
                     failure = "This video couldn’t be opened. The file may be incomplete or unsupported."
@@ -172,16 +194,16 @@ private final class RenderingContext: @unchecked Sendable {
     }
 
     func adjustVolume(_ newValue: Double) {
-        volume = max(0, min(100, newValue))
+        settings.volume = max(0, min(100, newValue))
         set("volume", String(volume))
         if muted && volume > 0 { toggleMute() }
     }
 
-    func toggleMute() { muted.toggle(); set("mute", muted ? "yes" : "no") }
+    func toggleMute() { settings.muted.toggle(); set("mute", muted ? "yes" : "no") }
 
     func changeSpeed(_ value: Double) {
         guard value >= 0.25, value <= 3 else { return }
-        speed = value
+        settings.speed = value
         set("speed", String(value))
     }
 
@@ -196,6 +218,25 @@ private final class RenderingContext: @unchecked Sendable {
         panel.title = "Open a subtitle file"
         panel.allowedContentTypes = MediaFiles.subtitles.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK, let url = panel.url { addSubtitle(url) }
+    }
+
+    private func prepareVideoOutput() {
+        let count = Int(string("track-list/count") ?? "") ?? 0
+        for index in 0..<max(0, min(512, count)) {
+            let base = "track-list/\(index)/"
+            guard string(base + "type") == "video", !flag(base + "albumart"),
+                  let width = number(base + "demux-w"), let height = number(base + "demux-h") else { continue }
+            let rotated = (number(base + "demux-rotation") ?? 0).truncatingRemainder(dividingBy: 180) != 0
+            context?.output.prepare(for: rotated ? CGSize(width: height, height: width) : CGSize(width: width, height: height))
+            return
+        }
+    }
+
+    private func updatePictureSize() {
+        guard let width = number("osd-width"), let height = number("osd-height"),
+              let left = number("osd-dimensions/ml"), let right = number("osd-dimensions/mr"),
+              let top = number("osd-dimensions/mt"), let bottom = number("osd-dimensions/mb") else { return }
+        context?.output.setPictureSize(CGSize(width: width - left - right, height: height - top - bottom))
     }
 
     private func updateTracks() {

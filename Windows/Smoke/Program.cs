@@ -137,6 +137,7 @@ internal static class Smoke
                 window.Width=1140; window.Height=740;
                 await Playback("trailer.mp4",false);
                 await Playback("test5.mkv",true);
+                await SeasonPlayback();
                 await Capture("library");
             }
             Console.WriteLine("PASS  All selected window checks");
@@ -208,7 +209,8 @@ internal static class Smoke
         await Click("Resume");
         await Wait(() => session.Library.Movies.Count == 1 && !session.Jobs.Any(),"file saved");
         await Click("On This PC");
-        await Wait(() => Has("Spool S01E02"),"episode in local library");
+        await Click("Browse Spool");
+        await Wait(() => Has("Episode 2") && Has("Play Season 1"),"episode in local library");
         if (!File.ReadAllBytes(session.Library.Movies[0].Path).SequenceEqual(fixture.Video) || fixture.LinksIssued != 3)
             throw new Exception("Unexpected file or stale link");
         await Capture("library");
@@ -227,6 +229,29 @@ internal static class Smoke
         confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         await Wait(() => session.Account == null && !File.Exists(Path.Combine(temp,"TorBox.bin")),"credentials removed");
         if (File.ReadAllText(Path.Combine(temp,"Library.json")).Contains(MockTorBox.Token)) throw new Exception("Persisted key");
+    }
+
+    private static async Task SeasonPlayback()
+    {
+        var library=Field<Session>(window,"session")!.Library;
+        var paths=new[] { 10,1,2 }.Select(number => Path.Combine(temp,$"Test.Show.S18E{number:D2}.mp4")).ToArray();
+        foreach (var path in paths) File.Copy(Path.Combine(samples,"trailer.mp4"),path);
+        window.Receive(paths);
+        await Click("Browse Test Show");
+        await Click("Queue season");
+        await Wait(() => Has("Queue (3)") && Player == null,"queue without autoplay");
+        await Click("Play Season 18");
+        await Wait(() => Player is { IsPlaying:true, Length:>2500 } && Has("S18E01"),"play season from episode 1");
+        var first=Player!;
+        first.Time=first.Length-1400;
+        await Wait(() => Player is { IsPlaying:true } && Player != first && Has("S18E02"),"automatic advance to episode 2");
+        await Wait(() => library.QueuedMovies().Length == 2 && library.Movies.Single(m => m.Path == paths[1]).Finished,"mark only the completed episode watched");
+        await Click("Next video");
+        await Wait(() => Player is { IsPlaying:true } && Has("S18E10"),"skip to episode 10");
+        await Click("Back to library");
+        await Wait(() => Has("Queue (1)") && !library.Movies.Single(m => m.Path == paths[2]).Finished,"keep the queue on close");
+        await Click("Clear queue");
+        await Wait(() => library.PlayQueue.Count == 0,"clear queue");
     }
 
     private static async Task Playback(string file,bool multi)

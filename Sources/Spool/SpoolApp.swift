@@ -39,7 +39,7 @@ struct SpoolApp: App {
             }
             CommandMenu("Go") {
                 Button("Back") { model.back() }.keyboardShortcut("[")
-                    .disabled(model.detail == nil && model.query.isEmpty && model.playing == nil)
+                    .disabled(model.detail == nil && model.query.isEmpty && model.playing == nil && model.libraryShowID == nil)
                 Divider()
                 ForEach(Array(Page.allCases.dropLast().enumerated()), id: \.element) { index, page in
                     Button(page.rawValue) { model.navigate(page) }.keyboardShortcut(KeyEquivalent(Character("\(index + 1)")))
@@ -93,6 +93,7 @@ extension AppModel {
     func back() {
         if playing != nil { playing = nil }
         else if detail != nil { detail = nil }
+        else if query.isEmpty, libraryShowID != nil { libraryShowID = nil }
         else { query = ""; searchFocus = false }
     }
 }

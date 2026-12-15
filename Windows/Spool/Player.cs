@@ -11,7 +11,19 @@ internal sealed partial class MainWindow
     private Playback? playback;
     private Task? stopping;
     private WindowState previousState;
-    private void Play(Movie movie, bool restart = false)
+    private Movie? pendingNext;
+
+    private void PlayQueue(IEnumerable<Movie> movies, bool restart = false)
+    {
+        if (playerHost.IsVisible || closing) return;
+        var playlist=movies.ToArray();
+        var first=State.StartQueue(playlist);
+        if (first == null) { Toast("Spool can’t find these videos. Reconnect the drive or add the files again."); return; }
+        session.Save(false);
+        Play(first,restart || first != playlist[0],queued:true);
+    }
+
+    private void Play(Movie movie, bool restart = false, bool queued = false, bool muted = false, float speed = 1)
     {
         if (playerHost.IsVisible || closing) return;
         if (!File.Exists(movie.Path) || !Media.Video(movie.Path))
@@ -21,11 +33,11 @@ internal sealed partial class MainWindow
         }
         try
         {
-            playback = new Playback(this,movie,restart);
+            playback = new Playback(this,movie,restart,queued,muted,speed);
             shell.IsVisible=false;
             playerHost.IsVisible=true;
             playerHost.Child=playback.Surface;
-            Title=movie.Name + " — Spool";
+            Title=movie.PlaybackTitle + " — Spool";
             playback.Start();
         }
         catch
@@ -58,18 +70,27 @@ internal sealed partial class MainWindow
         }
         e.Handled = true;
     }
-    private Task StopPlayback()
+    private Task StopPlayback(Movie? next = null)
     {
+        // A close or a new file arriving during the handoff cancels the pending start.
+        pendingNext=next;
         if (stopping is { IsCompleted:false }) return stopping;
         return stopping=Stop();
         async Task Stop()
         {
-            if (WindowState == WindowState.FullScreen) FullScreen();
             var old=playback;
             playback=null;
             if (old != null) await old.Close();
             playerHost.Child=null;
             playerHost.IsVisible=false;
+            if (!closing && pendingNext is {} following && old != null && File.Exists(following.Path))
+            {
+                pendingNext=null;
+                stopping=null;
+                Play(following,restart:true,queued:true,muted:old.Muted,speed:old.Speed);
+                return;
+            }
+            if (WindowState == WindowState.FullScreen) FullScreen();
             shell.IsVisible=true;
             Title="Spool";
             if (!closing) { Focus(); Redraw(); }
@@ -81,7 +102,10 @@ internal sealed partial class MainWindow
         private readonly MainWindow window;
         private readonly Movie movie;
         private readonly VideoView video;
-        private readonly Button pause, sound, full, tracks, rate;
+        private readonly Button pause, sound, full, tracks, rate, upNext, next;
+        public bool Muted => muted;
+        public float Speed => speed;
+        private bool queued;
         private readonly Slider seek, volume;
         private readonly TextBlock elapsed = Txt("0:00",12.5,Soft), duration = Txt("0:00",12.5,Soft), status = Txt("Opening…",13,Dim);
         private readonly DispatcherTimer timer = new() { Interval=TimeSpan.FromMilliseconds(220) };
@@ -96,13 +120,21 @@ internal sealed partial class MainWindow
         private float speed = 1;
         public Control Surface { get; }
 
-        public Playback(MainWindow window,Movie movie,bool restart)
+        public Playback(MainWindow window,Movie movie,bool restart,bool queued,bool muted,float speed)
         {
             this.window=window;
             this.movie=movie;
+            this.queued=queued;
+            this.muted=muted;
+            this.speed=speed;
             resumeAt = !restart && movie.Resume ? (long)(movie.Position*1000) : 0;
             var back = Tool("left","Back to library",() => _ = window.StopPlayback(),"ghost",21);
-            header = Columns("Auto,*,Auto",14,back,Txt(movie.Name,16,Ink,SemiBold).Hint(movie.Path),status).MarginOf(18,10,24,10);
+            upNext=Btn($"Up next ({Math.Max(0,window.State.PlayQueue.Count-1)})",ShowQueue,style:"ghost");
+            next=Tool("next","Next video",() => Advance());
+            upNext.IsVisible=queued;
+            next.IsVisible=queued && window.State.PlayQueue.Count > 1;
+            header = Columns("Auto,*,Auto",14,back,Txt(movie.PlaybackTitle,16,Ink,SemiBold).Hint(movie.Path),
+                Row(8,status,upNext,next)).MarginOf(18,10,24,10);
             var taps = new Border { Background=Brush("#01000000") };
             taps.DoubleTapped += (_,_) => window.FullScreen();
             taps.PointerMoved += (_,_) => ShowControls();
@@ -111,7 +143,7 @@ internal sealed partial class MainWindow
             pause = Tool("pause","Play or pause  (Space)",Toggle,"primary",21,Dark);
             pause.Height=pause.Width=44;
             pause.CornerRadius=new CornerRadius(22);
-            sound = Tool("volume","Mute or unmute  (M)",Mute);
+            sound = Tool(muted ? "mute" : "volume","Mute or unmute  (M)",Mute);
             volume=new Slider { Minimum=0,Maximum=100,Value=Math.Clamp(window.State.Volume,0,100),Width=95,IsSnapToTickEnabled=true,TickFrequency=1 };
             volume.Named("Volume");
             volume.ValueChanged += (_,_) =>
@@ -136,7 +168,7 @@ internal sealed partial class MainWindow
             };
             full=Tool("full","Toggle full screen  (F)",window.FullScreen,"ghost",21);
             tracks=Tool("tracks","Audio and subtitles",Tracks,"ghost",21);
-            rate=Btn("1×",Rates,style:"ghost");
+            rate=Btn($"{speed:0.##}×",Rates,style:"ghost");
             rate.Width=65;
             var middle=Row(13,Tool("rewind","Back 10 seconds",() => SeekRelative(-10),"ghost",20),pause,
                 Tool("forward","Forward 10 seconds",() => SeekRelative(10),"ghost",20));
@@ -175,7 +207,8 @@ internal sealed partial class MainWindow
                 player.Playing += (_,_) => Dispatcher.UIThread.Post(Playing);
                 using var media = new VlcMedia(vlc,movie.Path,FromType.FromPath);
                 if (window.silent) media.AddOption(":no-audio");
-                player.Volume=(int)volume.Value;
+                player.Mute=muted;
+                player.Volume=muted ? 0 : (int)volume.Value;
                 if (!player.Play(media)) { Error(); return; }
                 timer.Start();
             }
@@ -184,8 +217,8 @@ internal sealed partial class MainWindow
         private void Playing()
         {
             if (stopped.IsCancellationRequested || player == null) return;
-            player.Volume=(int)volume.Value;
             player.Mute=muted;
+            player.Volume=(int)volume.Value;
             if (speed != 1) player.SetRate(speed);
             ended = failed = false;
             if (resumeAt > 0 && player.IsSeekable) { player.Time=resumeAt; resumeAt=0; }
@@ -205,13 +238,44 @@ internal sealed partial class MainWindow
         }
         private void Finish()
         {
-            if (stopped.IsCancellationRequested) return;
+            if (stopped.IsCancellationRequested || ended || failed) return;
             ended=movie.Finished=true;
             movie.Position=0;
             SetPaused(true);
             status.Text="Watched";
-            window.session.Save(false);
+            if (queued) Advance();
+            else window.session.Save(false);
             ShowControls();
+        }
+        private void Advance(Movie? target = null)
+        {
+            if (!queued || stopped.IsCancellationRequested || window.playback != this ||
+                window.State.PlayQueue.FirstOrDefault() != movie.Id) return;
+            bool more=window.State.PlayQueue.Count > 1;
+            var following=window.State.AdvanceQueue(movie,target);
+            window.session.Save(false);
+            if (following != null) _ = window.StopPlayback(following);
+            else if (window.State.PlayQueue.Count == 0)
+            {
+                queued=upNext.IsVisible=next.IsVisible=false;
+                if (more) window.Toast("The remaining videos are missing. Reconnect the drive or add the files again.");
+            }
+        }
+        private void ShowQueue()
+        {
+            var menu=new ContextMenu();
+            foreach (var item in window.State.QueuedMovies().Skip(1))
+                menu.Items.Add(Choice(item.PlaybackTitle,false,() => Advance(item)));
+            if (menu.Items.Count > 0) menu.Items.Add(new Separator());
+            menu.Items.Add(Choice("Clear queue",false,() =>
+            {
+                if (stopped.IsCancellationRequested) return;
+                queued=upNext.IsVisible=next.IsVisible=false;
+                window.State.PlayQueue.Clear();
+                window.session.Save(false);
+            }));
+            upNext.ContextMenu=menu;
+            menu.Open(upNext);
         }
         private void SetPaused(bool value)
         {
@@ -262,7 +326,7 @@ internal sealed partial class MainWindow
             long now=Environment.TickCount64;
             if (now - lastSave > 5000) { lastSave=now; window.session.Save(false); }
             if (window.WindowState == WindowState.FullScreen && !paused && controlsVisible && !dragging &&
-                now - lastInteraction > 3200 && tracks.ContextMenu?.IsOpen != true && rate.ContextMenu?.IsOpen != true)
+                now - lastInteraction > 3200 && tracks.ContextMenu?.IsOpen != true && rate.ContextMenu?.IsOpen != true && upNext.ContextMenu?.IsOpen != true)
             {
                 controlsVisible=false;
                 header.IsVisible=transport.IsVisible=false;

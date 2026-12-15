@@ -2,14 +2,14 @@
 
 Search for movies and TV shows, send a download to TorBox, save the files to your PC and watch them offline. The app includes .NET and a LibVLC player with support for MP4, MKV, WebM, AVI and other video formats.
 
-## Install
+## Install or update
 
 | Your Windows PC | Installer | Portable ZIP |
 | --- | --- | --- |
-| 64-bit Intel or AMD | Spool-Setup-x64.exe | Spool-Windows-x64.zip |
-| Arm64, including Snapdragon | Spool-Setup-arm64.exe | Spool-Windows-arm64.zip |
+| 64-bit Intel or AMD | [Spool-Setup-x64.exe](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-x64.exe) | [Spool-Windows-x64.zip](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Windows-x64.zip) |
+| Arm64, including Snapdragon | [Spool-Setup-arm64.exe](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-arm64.exe) | [Spool-Windows-arm64.zip](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Windows-arm64.zip) |
 
-Use Windows 10 22H2 or Windows 11. Find the processor type in **Settings → System → About → System type**. These builds are unsigned, so Windows may show an unknown-publisher warning. Compare the SHA-256 hash against the supplied checksums to verify the file you downloaded.
+Use Windows 10 22H2 or Windows 11. Find the processor type in **Settings → System → About → System type**. These builds are unsigned, so Windows may show an unknown-publisher warning. Compare the SHA-256 hash against the [published checksums](https://github.com/perkinsjr/spool/releases/latest/download/SHA256SUMS.txt) to verify the file you downloaded.
 
 - **Installer** — Run the installer for your processor, then open Spool from the Start menu. Setup installs to `%LOCALAPPDATA%\Programs\Spool` for the current user and offers Spool in **Open with** for videos and torrents. Your default apps stay the same.
 - **Portable** — Extract the entire ZIP to a folder before opening `Spool.exe`. Keep the DLLs and the `libvlc` folder together with the executable. This version runs without an installer. It uses the same Windows profile data as the installed app.
@@ -25,6 +25,16 @@ Use Windows 10 22H2 or Windows 11. Find the processor type in **Settings → Sys
 You can also use **Add link** for a magnet, a BitTorrent hash, an HTTPS torrent URL or an HTTP or HTTPS file link. Use **Ctrl+O** or drop a .torrent file or local videos onto the window. Only download media you have permission to use.
 
 To try a public download without TorBox, search for **Big Buck Bunny**, choose the 2008 movie and select **Download** on the W3C source. Choose **Save directly to PC** for the 249 MB MP4. Spool also supports direct downloads of public Internet Archive videos.
+
+## Play a season on this PC
+
+Open **On This PC** and choose a show. Pick a season and click **Play Season 18** to replace the current queue and play your saved episodes in order. **Queue season** adds the season for later. You can queue more than one season, then click **Play queue**.
+
+- **Play** or **Resume** on an episode plays just that file. Choose **Video options → Play from here** to continue through the rest of the season.
+- Choose **Video options → Add to queue** to mix individual episodes and movies. Open **Queue** to start at a specific video.
+- Use **Up next** in the player to jump ahead, or press the next button to skip one video. Go back to stop. Your place and remaining queue are saved when you quit.
+
+Spool recognizes names like `Show.S18E02.mkv`, `Show.18x02.mp4` and `Show\Season 18\E02.mp4`. If you have multiple copies of an episode, the season plays it once. The individual files remain available. Spool leaves files in place and skips missing episodes during playback.
 
 ## Download a whole season
 
@@ -92,7 +102,7 @@ dotnet run --project Tests -c Release -- --cdn
 
 The live check uses public listings, a W3C sample video and a TorBox sign-in code left unapproved. The CDN check downloads a public 100 MiB TorBox test file and resumes a half copy, using about 150 MiB of traffic. Neither test uses your account.
 
-The separate `Smoke` project checks the actual windows with a temporary library, audio explicitly disabled and no saved user account. Its `cloud` mode uses a simulated TorBox service. The `series` check selects a TV episode and saves a public W3C trailer without playing it. `all` exercises public browsing and muted video playback. Use the [W3C trailer](https://media.w3.org/2010/05/bunny/trailer.mp4) and the [IETF Matroska fixture](https://github.com/ietf-wg-cellar/matroska-test-files/blob/master/test_files/test5.mkv) as `trailer.mp4` and `test5.mkv` in a samples folder.
+The separate `Smoke` project checks the actual windows with a temporary library, audio explicitly disabled and no saved user account. Its `cloud` mode uses a simulated TorBox service. The `series` check selects a TV episode and saves a public W3C trailer without playing it. `all` exercises public browsing, muted video playback and automatic episode changes. Use the [W3C trailer](https://media.w3.org/2010/05/bunny/trailer.mp4) and the [IETF Matroska fixture](https://github.com/ietf-wg-cellar/matroska-test-files/blob/master/test_files/test5.mkv) as `trailer.mp4` and `test5.mkv` in a samples folder.
 
 ```powershell
 dotnet run --project Smoke -c Release -r win-x64 -- ..\window-results ..\samples all

@@ -1,95 +1,97 @@
-# Spool
+<p align="center">
+  <img src="docs/spool.png" width="96" alt="">
+</p>
 
-Spool is a desktop app for finding movies and TV episodes, sending downloads to TorBox, and watching saved videos offline. Both versions include a player.
+<h1 align="center">Spool</h1>
 
-- **Windows 10 and 11** — [Windows installation, usage and build guide](Windows/README.md) for x64 and Arm64. Use the x64 installer on Intel or AMD PCs.
-- **macOS 14 or later** — The guide below covers the native Swift app for Apple silicon.
+<p align="center">
+  <strong>Queue a season tonight. Watch it on tomorrow’s flight.</strong><br>
+  Find movies and TV shows, save them from TorBox, and watch offline on Mac or Windows.
+</p>
 
-## macOS
+<p align="center">
+  <a href="https://github.com/perkinsjr/spool/releases/latest/download/Spool-macOS-arm64.zip"><strong>Download for Mac</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-x64.exe"><strong>Windows x64</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-arm64.exe"><strong>Windows Arm64</strong></a>
+  &nbsp; · &nbsp;
+  <a href="https://github.com/perkinsjr/spool/releases/latest">All downloads</a>
+</p>
 
-## Start watching
+![Spool on Mac showing Season 18 of a sample series, with two episodes watched and four left in the queue](docs/season.png)
 
-1. Open **Spool** and click **TorBox → Connect account** at the bottom of the sidebar. Choose **Sign in with TorBox** and approve the code in your browser. You can also use **Use an API key instead** and paste your key into the secure field in Spool.
-2. Press **⌘K** to find a movie or TV show. Pick a season and episode for a series. Compare quality, size, and seeders. When connected, the **Cached** filter shows torrents marked available by TorBox.
-3. Click **Download**, check the source, and choose **Add to TorBox**. Leave **Save to this Mac when ready** checked for automatic transfer. If there are several candidates, use **Downloads → TorBox → Choose files** to pick videos and subtitles.
-4. Follow the local copy in **Downloads → To Mac**. Open **On My Mac** to play the video. Spool remembers your position when you leave the player.
+## Right where you left off
 
-Already have files on TorBox? Go straight to **Downloads → TorBox**. Use **Save to Mac** for one file or **Choose files** for a collection. Use **Load older downloads** to see more of your account.
+You’re 13 minutes and 52 seconds into *The Night Train*. The plane doors close. Open Spool and hit **Resume queue**. Episode three picks up at 13:52, then episode four starts when the credits finish.
 
-To try the app without signing in, search for **Big Buck Bunny**, open the 2008 movie, and click **Download** on the **W3C** source. Choose **Save directly to Mac** for the 249 MB MP4. You can also open an existing video with **⌘O**, drag it into the window, or choose Spool from Finder’s **Open With** menu.
+Already have videos? Drag them into Spool. **Local playback works without a TorBox account.** Open **On My Mac** or **On This PC** and pick a show, then a season.
 
-## Download a whole season
-
-1. Open a TV show, select a season and click **Download season**. Connect TorBox if prompted.
-2. Choose **4K**, **1080p**, **720p** or **480p**. Each quality shows the number of available episodes. Spool skips episodes already saved or in Downloads and lists any missing matches before you confirm.
-3. **Cached only** starts on every time. Leave it on to require a [cached TorBox source](https://api-docs.torbox.app/operations/create_torrent) at your chosen quality. Turn it off for this batch to allow uncached sources for gaps. Spool still prefers cached copies and keeps the same quality.
-4. Check the episode count and confirm. Leave **Save to this Mac when ready** on to queue the matching videos in **Downloads → To Mac**. Turn it off to keep the downloads on TorBox for later.
-
-Spool adds a shared season pack once and saves the matching episodes individually. If a file is ambiguous, use **Downloads → TorBox → Choose files**. **Stop** finishes the current request and leaves earlier additions in place. To fill gaps later, open **Download season** again.
-
-## Sources and storage
-
-- **Add link** accepts a magnet, a BitTorrent info hash, an HTTPS torrent URL, a local `.torrent` file, or a direct HTTP or HTTPS file link. TorBox handles torrent transfers and web downloads. Spool can also save supported public W3C and Internet Archive video links directly.
-- Search uses Cinemeta and Internet Archive. Opening a catalog title queries Torrentio with its public title and episode IDs. Posters load from MetaHub or Internet Archive. When connected, Spool sends torrent hashes to TorBox for cache checks. Third-party availability, file quality, and TorBox plan and host limits vary. Only download media you have permission to use.
-- Change the default folder, `~/Movies/Spool`, in **Settings**. This changes the location for future transfers. **Open folder** shows completed files. Removing a video from the library leaves its original file in place.
-- Spool runs two local transfers at a time. Keep it running to process the queue. Interrupted transfers resume on launch when the account is available and the server supports byte ranges. Paused transfers wait for you to press **Resume**. Cancel removes the partial copy on your Mac. No action in Spool deletes files from your TorBox account.
-- Spool stores the TorBox credential in macOS Keychain. **Settings → Disconnect** removes the local credential and pauses TorBox transfers. Reconnect the same account to see those transfers again. Your watchlist, file paths, queue, and playback positions are saved locally in `~/Library/Application Support/Spool/Library.json`. Temporary TorBox download links stay in memory.
-
-## Shortcuts
-
-| Keys | Action |
+| Tonight’s plan | What to click |
 | --- | --- |
-| ⌘K or ⌘F | Search titles |
-| ⌘L | Add a link or torrent |
-| ⌘O | Open videos or a torrent |
-| ⌘1–⌘6 | Discover, Movies, TV Shows, Watchlist, Downloads, On My Mac |
-| ⌘, | Settings |
-| ⌘[ | Back |
-| Space | Play or pause |
-| ← / → | Seek 10 seconds |
-| ↑ / ↓ | Adjust player volume |
-| M | Mute or unmute |
-| F or double-click | Toggle full screen |
-| Esc | Exit full screen or leave the player |
+| Start from the first saved episode | **Play Season 18** replaces the queue and plays the season in order. |
+| Start halfway through | Open an episode’s **…** menu and choose **Play from here**. |
+| Line up another season for later | **Queue season** adds it without starting playback. |
+| Watch just one episode | **Play** or **Resume** leaves the rest of your queue alone. |
 
-Use the speech-bubble menu in the player to select an audio track, choose embedded subtitles, or load a subtitle file. The speed menu supports 0.5× through 2×.
+Spool recognizes `Show.S18E02.mkv`, `Show.18x02.mp4`, and `Show/Season 18/E02.mp4`. Episode 2 comes before episode 10, duplicate copies play once per season, and your files stay where you put them.
 
-## Troubleshooting
+## Get something to watch
 
-- **A title has no sources.** Try the Internet Archive tab in search or add a file link. Catalog listings and downloadable sources come from separate services.
-- **A transfer failed.** Use **Downloads → To Mac → Check link** on a failed or paused TorBox transfer. Spool requests a fresh link and checks the size reported by the file server with a one-byte range request. A successful check clears the old error and leaves the transfer paused. Choose **Resume** to save it. **Retry** also requests a fresh link and starts the transfer immediately.
-- **Spool blocked a download address.** The app only sends TorBox file requests and redirects to [TorBox’s published domains](https://support.torbox.app/en/articles/13181686-accessing-torbox-with-nextdns) over HTTPS. Check the CDN selection in your TorBox settings. Keep the link private, as it can contain account credentials.
-- **A file is missing.** Reconnect the drive or open the video from its new location. Videos imported from Finder stay in their original folders.
-- **TorBox needs another sign-in.** Click **Reconnect** in the sidebar. You can still watch local files offline.
+**Try a movie without signing in.** Search for *Big Buck Bunny* (2008), choose the **W3C** source, and save it directly. Or bring a video you already have with <kbd>⌘</kbd> + <kbd>O</kbd> on Mac or <kbd>Ctrl</kbd> + <kbd>O</kbd> on Windows.
 
-## Build and verify
+**Already have downloads on TorBox?** Connect your account in the sidebar. Open **Downloads → TorBox**, choose a file or a collection, and save the videos and subtitles you want.
 
-The Swift package uses Swift 6, SwiftUI, AppKit, and the LGPL build of [MPVKit 1.1.1](https://github.com/mpvkit/MPVKit/tree/1.1.1). Use Xcode with a macOS SDK and Swift 6. The first build downloads the pinned dependency and its playback libraries. The build produces a locally ad hoc signed app at `dist/Spool.app`. It has no Apple notarization.
+**Want a whole season?**
 
-```sh
-./Scripts/build.sh
-open dist/Spool.app
-```
+1. Search for a show, pick a season, and click **Download season**.
+2. Choose **4K**, **1080p**, **720p**, or **480p**. See how many episodes match before you confirm.
+3. Leave **Cached only** on for files already available on TorBox. Turn it off for this batch to allow uncached sources at the same quality.
+4. Review the list and leave automatic saving on when you confirm. Spool skips episodes already saved or downloading, adds a shared pack once, and saves the matching episodes individually.
 
-Run the offline tests, then optionally include live public providers and an unapproved TorBox device sign-in.
+You can also use **Add link** for magnets, torrent files, info hashes, and direct links. Only download media you have permission to use.
 
-```sh
-swift test --disable-keychain
-SPOOL_LIVE=1 swift test --disable-keychain
-```
+## Install Spool
 
-To verify file transfers on TorBox without an account, enable the optional [public CDN test](https://api-docs.torbox.app/operations/get_speedtest_files). It downloads a 100 MiB test file, resumes a half-finished copy, compares SHA-256 digests, and removes both copies. This uses about 150 MiB of network traffic.
+| Computer | Download | Portable |
+| --- | --- | --- |
+| Apple silicon Mac · macOS 14 or later | [Mac app](https://github.com/perkinsjr/spool/releases/latest/download/Spool-macOS-arm64.zip) | — |
+| Intel or AMD Windows PC | [x64 installer](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-x64.exe) | [x64 ZIP](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Windows-x64.zip) |
+| Windows on Arm · including Snapdragon | [Arm64 installer](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-arm64.exe) | [Arm64 ZIP](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Windows-arm64.zip) |
 
-```sh
-SPOOL_LIVE=1 SPOOL_CDN=1 swift test --disable-keychain --filter torBoxPublicCDNTransfer
-```
+Quit Spool before updating. On Mac, unzip the app and drag it to **Applications**. On Windows 10 22H2 or Windows 11, run the installer or extract the entire portable ZIP before opening `Spool.exe`. Both versions include the player.
 
-The native window check launches a separate debug app with a temporary library and disabled audio output. It uses sample TorBox records, a W3C MP4, and an [IETF Matroska test file](https://github.com/ietf-wg-cellar/matroska-test-files). Captures and results go in `.build/qa`. No test uses your real TorBox login or submits a download to your account.
+The Mac app is ad hoc signed and hasn’t been notarized by Apple. Windows builds are unsigned. You may see a security warning. [Release notes](https://github.com/perkinsjr/spool/releases/latest) · [SHA-256 checksums](https://github.com/perkinsjr/spool/releases/latest/download/SHA256SUMS.txt)
 
-```sh
-./Scripts/window-check.sh all
-```
+## While you watch
 
-See [acknowledgements](Resources/Acknowledgements.txt) for media credits and library sources. [TorBox authentication](https://api-docs.torbox.app/docs/authentication), [torrents](https://api-docs.torbox.app/docs/torrents), and [web downloads](https://api-docs.torbox.app/docs/web-downloads) describe the service integration.
+Press <kbd>Space</kbd> to pause, <kbd>←</kbd> or <kbd>→</kbd> to jump ten seconds, <kbd>M</kbd> to mute, and <kbd>F</kbd> for full screen. Use the speech bubble to switch audio tracks or load subtitles. **Up next** lets you skip ahead or clear what’s left in the queue.
 
-Run `./Scripts/package.sh` to build the app and create separate binary and source ZIPs in `dist`. The script extracts the app and verifies the signature and executable before writing SHA-256 checksums.
+<details>
+<summary><strong>Where do my files and progress go?</strong></summary>
+
+New downloads go to `~/Movies/Spool` on Mac or **Videos → Spool** on Windows. Change the folder in **Settings**. Removing a video from your library leaves the original on disk. Watchlists, playback positions, and queues are saved on each device.
+
+</details>
+
+<details>
+<summary><strong>What goes online?</strong></summary>
+
+Search uses Cinemeta and Internet Archive. Spool requests sources from Torrentio using title and episode IDs. Artwork comes from MetaHub and Internet Archive. When connected, Spool sends torrent hashes to TorBox for cache checks and submits the downloads you confirm.
+
+Spool keeps your TorBox credential in macOS Keychain or encrypts it for your Windows user account. Temporary TorBox download URLs stay in memory. Keep those links private.
+
+</details>
+
+<details>
+<summary><strong>A TorBox transfer stopped. Can I keep the partial file?</strong></summary>
+
+Open **Downloads** and choose **Check link** on the failed or paused transfer. Spool requests a fresh link and checks the file size. Choose **Resume** to continue. Spool can reuse the partial file when the server supports range requests.
+
+</details>
+
+## Under the hood
+
+The Mac app uses SwiftUI, AppKit, and mpv. The Windows app uses .NET, Avalonia, and LibVLC. Each guide covers setup, shortcuts, troubleshooting, and building from source.
+
+**[Mac guide](docs/macOS.md)** · **[Windows guide](Windows/README.md)** · [Mac acknowledgements](Resources/Acknowledgements.txt) · [Windows acknowledgements](Windows/Spool/Notices/Acknowledgements.txt)

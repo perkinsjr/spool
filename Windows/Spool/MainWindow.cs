@@ -6,7 +6,8 @@ using System.Diagnostics;
 namespace Spool;
 
 internal enum Page { Discover, Movies, Shows, Watchlist, Downloads, Library, Settings, Search, Detail }
-internal sealed record Route(Page Page, string Query = "", Film? Film = null, double Offset = 0);
+internal sealed record Route(Page Page, string Query = "", Film? Film = null, double Offset = 0,
+    string? LocalShow = null, int? SeasonNumber = null);
 
 internal sealed partial class MainWindow : Window
 {

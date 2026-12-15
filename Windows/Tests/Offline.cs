@@ -66,12 +66,77 @@ internal static class Offline
         Console.WriteLine("PASS  TorBox authentication, creates, cache, torrent and web file contracts");
         await SeasonChecks(Path.Combine(folder,"season"));
         Console.WriteLine("PASS  Season scan, cached packs, opt-in, duplicate prevention, cancellation and local saving");
+        LocalPlayback(Path.Combine(folder,"playback"));
+        Console.WriteLine("PASS  Show grouping, season order, saved queue, duplicate copies, skipping and missing files");
         await TransferChecks(folder);
         Console.WriteLine("PASS  Redirects, signed tokens, link checks, sizes and resume");
         await Queue(Path.Combine(folder,"queue"));
         Console.WriteLine("PASS  Account isolation, automatic selection, pause, cancel, concurrency, restart and storage");
         Console.WriteLine($"PASS  {count} offline assertions");
     });
+    private static void LocalPlayback(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var store=new LibraryStore(folder);
+        var library=new Library { Folder=folder };
+        Movie Import(string file,Selection? selection=null)
+        {
+            var path=Path.Combine(folder,file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path,[1]);
+            return library.Import(path,selection);
+        }
+        var show=new Film("tt111",Kind.Series,"Night Shift");
+        var ten=Import("Night.Shift.S18E10.mkv");
+        var two=Import("Night Shift/Season 18/E02.mp4");
+        var one=Import("unlabeled.mkv",new(show,new(18,1,"Pilot")));
+        var other=Import("Night_Shift.3x05.mkv");
+        var special=Import("Night Shift Season 0 Episode 2.mp4");
+        var movie=Import("Night.Shift.S18E01.mp4",new(new Film("tt222",Kind.Movie,"Night Shift")));
+        var clip=Import("My.video.640x480.mov");
+        var unknown=Import("Downloads/S01E01.mp4");
+        var missing=Import("Night.Shift.S18E02.duplicate.mkv");
+        File.Delete(missing.Path);
+        var entries=LocalLibrary.Group(library.Movies);
+        Check(entries.Length == 4 && entries.Count(e => e.IsShow) == 1,"Keep movies, ordinary clips and ambiguous imports separate");
+        var series=entries.Single(e => e.IsShow);
+        Check(series.Film == show && series.Seasons.Select(s => s.Number).SequenceEqual([3,18,0]),"Recognize episode tags and season folders, specials last");
+        var season=series.Seasons[1];
+        Check(season.Count == 3 && season.Episodes.Length == 4 && season.Episodes[0].Label.Contains("Pilot"),"Preserve duplicate files and episode titles");
+        Check(season.Playlist().SequenceEqual([one,two,ten]),"Numeric order with a missing duplicate");
+        Check(season.Playlist(season.Episodes.First(e => e.Movie == two)).SequenceEqual([two,ten]),"Play from a specific episode");
+        Check(!LocalLibrary.Identify(movie).HasValue && !LocalLibrary.Identify(clip).HasValue && !LocalLibrary.Identify(unknown).HasValue,"Protect standalone titles");
+        Check(library.AddToQueue(movie) && !library.AddToQueue(movie),"No duplicates in queue");
+        library.AddToQueue(ten);
+        library.AddToQueue(other);
+        library.QueueSeason(season);
+        library.QueueSeason(season);
+        Check(library.QueuedMovies().SequenceEqual([movie,one,two,ten,other]),"Fill a partially queued season in place");
+        two.Position=34;
+        library.PlayQueue.AddRange([Guid.NewGuid(),two.Id]);
+        store.Save(library);
+        var restored=store.Load();
+        Check(restored.PlayQueue.Count == 5 && restored.QueuedMovies()[2].Resume && restored.QueuedMovies()[2].Id == two.Id,"Persist queue and resume, drop stale references");
+        Check(library.StartQueue(season.Playlist()) == one && library.PlayQueue.Count == 3,"Play replaces existing queue");
+        Check(library.AdvanceQueue(movie) == null && library.PlayQueue.Count == 3,"Ignore stale completion");
+        Check(library.AdvanceQueue(one) == two && library.PlayQueue.Count == 2,"Advance on completion");
+        Check(library.AdvanceQueue(one) == null && library.PlayQueue.Count == 2,"No double advance");
+        library.QueueSeason(season);
+        Check(library.AdvanceQueue(one,ten) == ten && library.PlayQueue.Count == 1,"Jump to a later episode");
+        Check(library.AdvanceQueue(ten) == null && library.PlayQueue.Count == 0,"Stop at the end of a season");
+        library.AddToQueue(other);
+        Check(library.StartQueue([missing]) == null && library.PlayQueue.Single() == other.Id,"An unavailable season preserves the queue");
+        Check(library.StartQueue([missing,one,missing,two]) == one && library.AdvanceQueue(one) == two,"Skip missing files before and during playback");
+        library.Remove(two);
+        Check(library.PlayQueue.Count == 0 && File.Exists(two.Path),"Removing a video removes its queue entry and leaves the file");
+        var remake=new Film("tt333",Kind.Series,show.Name);
+        Import("remake.mp4",new(remake,new(2,4)));
+        Check(LocalLibrary.Group(library.Movies).Count(e => e.IsShow) == 3,"Ambiguous names keep the two catalog series and imports separate");
+        File.WriteAllText(store.FilePath,JsonSerializer.Serialize(new { Folder=folder, Movies=new[] {new { Path=one.Path, Position=20 }} }));
+        var old=store.Load();
+        Check(old.PlayQueue.Count == 0 && old.Movies.Single().Resume && old.Movies[0].Id != Guid.Empty,"Libraries from before 1.2 keep progress with an empty queue");
+    }
+
     private static async Task Input()
     {
         Check(Source.Parse(MockTorBox.Hash).Type == SourceType.Magnet,"Raw hash");

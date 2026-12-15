@@ -2,13 +2,18 @@ import SwiftUI
 
 struct PlayerView: View {
     @Environment(AppModel.self) private var model
-    @State private var engine = PlaybackEngine()
+    @State private var engine: PlaybackEngine
     @State private var monitor: Any?
     @State private var visible = true
     @State private var hiding: Task<Void, Never>?
     @State private var dragging: Double?
     @State private var overControls = false
-    var movie: LocalMovie
+    let movie: LocalMovie
+
+    init(movie: LocalMovie, settings: PlaybackSettings) {
+        self.movie = movie
+        _engine = State(initialValue: PlaybackEngine(settings: settings))
+    }
 
     private var controls: Bool { visible || engine.paused || dragging != nil || overControls || engine.failure != nil }
     private var progress: Double { engine.duration > 0 ? min(1, max(0, engine.current / engine.duration)) : 0 }
@@ -16,12 +21,12 @@ struct PlayerView: View {
     var body: some View {
         ZStack {
             Color.black
-            VideoSurface { layer in
+            VideoSurface { output in
                 engine.checkPoint = { position, duration, ended in
                     model.remember(movie.id, position: position, duration: duration, finished: ended)
                 }
-                engine.open(movie, layer: layer)
-            }.allowsHitTesting(false)
+                engine.open(movie, output: output)
+            }.clipped().allowsHitTesting(false)
             Color.clear.contentShape(Rectangle())
                 .gesture(TapGesture(count: 2).onEnded { fullScreen() }
                     .exclusively(before: TapGesture().onEnded { engine.toggle(); reveal() }))
@@ -40,6 +45,9 @@ struct PlayerView: View {
                     if engine.loaded && engine.failure == nil { controlBar }
                 }.transition(.opacity)
             }
+        }
+        .onChange(of: engine.ended) { _, ended in
+            if ended { model.advanceQueue(after: movie.id) }
         }
         .onContinuousHover { phase in if case .active = phase { reveal() } }
         .foregroundStyle(.white)
@@ -93,10 +101,11 @@ struct PlayerView: View {
         HStack(spacing: 13) {
             GlyphButton(symbol: "chevron.left", help: "Back (Esc)", size: 36, solid: true) { model.playing = nil }
             VStack(alignment: .leading, spacing: 3) {
-                Text(movie.title).lineLimit(1).truncationMode(.middle).font(.system(size: 17, weight: .semibold))
+                Text(movie.playbackTitle).lineLimit(1).truncationMode(.middle).font(.system(size: 17, weight: .semibold))
                 if !engine.info.isEmpty { Text(engine.info).font(.system(size: 12)).foregroundStyle(Color.soft) }
             }
             Spacer()
+            if model.playingQueue { UpNext(movieID: movie.id) }
             GlyphButton(symbol: "folder", help: "Show in Finder", size: 36) {
                 NSWorkspace.shared.activateFileViewerSelecting([movie.path])
             }
@@ -171,6 +180,31 @@ struct PlayerView: View {
         hiding = Task {
             do { try await Task.sleep(for: .milliseconds(2700)) } catch { return }
             withAnimation(.easeOut(duration: 0.2)) { visible = false }
+        }
+    }
+}
+
+private struct UpNext: View {
+    @Environment(AppModel.self) private var model
+    let movieID: UUID
+
+    var body: some View {
+        let upcoming = model.queuedMovies.dropFirst()
+        if let next = upcoming.first {
+            Menu {
+                ForEach(upcoming) { item in
+                    Button(item.playbackTitle) { model.advanceQueue(after: movieID, to: item.id) }
+                }
+                Divider()
+                Button("Clear queue") { model.clearQueue() }
+            } label: {
+                Label("Up next (\(upcoming.count))", systemImage: "list.number")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton).fixedSize()
+            GlyphButton(symbol: "forward.end.fill", help: "Next · \(next.playbackTitle)", size: 36, solid: true) {
+                model.advanceQueue(after: movieID)
+            }
         }
     }
 }

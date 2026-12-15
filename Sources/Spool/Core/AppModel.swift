@@ -55,7 +55,12 @@ enum Panel: Identifiable {
     var panel: Panel?
     var alert: String?
     var notice: String?
-    var playing: LocalMovie?
+    var libraryShowID: String?
+    let playbackSettings = PlaybackSettings()
+    var playingQueue = false
+    var playing: LocalMovie? {
+        didSet { if playing == nil { playingQueue = false } }
+    }
     var spotlightIndex = 0
     var activityFilter = ""
     var showingTransfers = true
@@ -213,6 +218,7 @@ enum Panel: Identifiable {
         detail = nil
         query = ""
         activityFilter = ""
+        libraryShowID = nil
         page = target
         if target == .downloads { Task { await refreshCloud() } }
     }
@@ -264,11 +270,12 @@ enum Panel: Identifiable {
     }
 
     func play(_ movie: LocalMovie) {
-        guard movie.path.isFileURL, FileManager.default.isReadableFile(atPath: movie.path.path) else {
+        guard movie.isReadable else {
             alert = "Spool can’t find \(movie.path.lastPathComponent). Reconnect its drive or add the file again."
             return
         }
         searchFocus = false
+        playingQueue = false
         playing = movie
     }
 
@@ -283,6 +290,7 @@ enum Panel: Identifiable {
 
     func removeMovie(_ movie: LocalMovie) {
         state.movies.removeAll { $0.id == movie.id }
+        state.playQueue?.removeAll { $0 == movie.id }
         save()
         toast("Removed from library. The file is still on your Mac.")
     }

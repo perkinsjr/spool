@@ -62,18 +62,21 @@ struct Episode: Identifiable, Hashable, Codable, Sendable {
     var code: String { String(format: "S%02dE%02d", season, number) }
     var label: String { name.isEmpty ? code : "\(code)  ·  \(name)" }
 
+    private static let marker = try! NSRegularExpression(
+        pattern: #"(?i)(?:^|[^a-z0-9])(?:s([0-9]{1,4})[ ._-]*e|([0-9]{1,4})x)([0-9]{1,4})(?:[^0-9]|$)"#
+    )
+
+    /// Keep the prefix for identifying locally imported shows. Prefer the actual file over a folder tag.
+    static func match(in text: String) -> (episode: Episode, prefix: String)? {
+        guard let match = marker.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let s = Range(match.range(at: 1), in: text) ?? Range(match.range(at: 2), in: text),
+              let n = Range(match.range(at: 3), in: text), let season = Int(text[s]), let number = Int(text[n]),
+              season < 1000, let range = Range(match.range, in: text) else { return nil }
+        return (Episode(season: season, number: number, name: ""), String(text[..<range.lowerBound]))
+    }
+
     static func parse(_ file: String) -> Episode? {
-        // Include underscores and folder separators as boundaries and prefer the actual filename.
-        let pattern = #"(?i)(?:^|[^a-z0-9])(?:s([0-9]{1,4})[ ._-]*e|([0-9]{1,4})x)([0-9]{1,4})(?:[^0-9]|$)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-        for text in [file.leaf, file] {
-            guard let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-                  let s = Range(match.range(at: 1), in: text) ?? Range(match.range(at: 2), in: text),
-                  let n = Range(match.range(at: 3), in: text), let season = Int(text[s]), let number = Int(text[n]),
-                  season < 1000 else { continue }
-            return Episode(season: season, number: number, name: "")
-        }
-        return nil
+        match(in: file.leaf)?.episode ?? match(in: file)?.episode
     }
 
     func matches(file: String) -> Bool { Self.parse(file)?.id == id }

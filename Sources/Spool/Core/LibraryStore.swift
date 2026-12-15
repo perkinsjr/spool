@@ -3,6 +3,8 @@ import Foundation
 struct LibraryState: Codable, Sendable {
     var watchlist: [Title] = []
     var movies: [LocalMovie] = []
+    /// Optional so libraries saved before playback queues still decode.
+    var playQueue: [UUID]?
     var pending: [PendingSave] = []
     var transfers: [Transfer] = []
     var folder = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("Spool", isDirectory: true)
@@ -25,6 +27,8 @@ struct LibraryStore: Sendable {
               state.transfers.allSatisfy({ $0.folder.isFileURL && ($0.origin != nil || $0.publicSource?.isPublicMedia == true) }) else {
             throw SpoolError("The saved library contains invalid paths.")
         }
+        var knownMovies = Set(state.movies.map(\.id))
+        state.playQueue = state.playQueue?.filter { knownMovies.remove($0) != nil }
         for index in state.transfers.indices where state.transfers[index].phase == .downloading {
             state.transfers[index].phase = .queued
         }

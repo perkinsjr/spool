@@ -7,38 +7,33 @@ internal sealed partial class MainWindow
     private int mediaTab;
     private string libraryQuery = "";
 
+    private bool MatchesTab(Movie m) => mediaTab == 0 || (mediaTab == 1 ? m.Resume : m.Finished);
+
     private Control LibraryView()
     {
+        var entries = LocalLibrary.Group(State.Movies);
+        if (route.LocalShow != null && entries.FirstOrDefault(e => e.Id == route.LocalShow && e.IsShow) is {} show)
+            return LocalShowView(show);
         var header = Heading("On This PC",Row(9,Btn("Open folder",() => ShowFolder(State.Folder),"folder"),
             Btn("Open video",() => _ = PickFiles(),"plus","primary")));
-        if (State.Movies.Count == 0) return Stack(24,header,Empty("play","Your offline library",
+        if (entries.Length == 0) return Stack(24,header,Empty("play","Your offline library",
             "Save a video from Downloads or drop a local file here to watch it. Spool remembers where you left off.",
             Btn("Choose videos",() => _ = PickFiles(),"folder")));
         var filter=new TextBox { Text=libraryQuery,Watermark="Find a video",MaxLength=240,Width=192,
             InnerLeftContent=IconOf("search",15,Dim).MarginOf(10,0,0,0) }.Named("Find a video");
         var tabs=Tabs(["All","In progress","Watched"],mediaTab,i => { mediaTab=i; Draw(); });
         var items = new Border();
-        var stack = Stack(19,header,Columns("*,Auto",10,tabs,filter),items);
+        var stack = Stack(19,header,QueueBar(),Columns("*,Auto",10,tabs,filter),items);
         void Refresh()
         {
             var list = Stack(12);
-            var movies = State.Movies.Where(m => (mediaTab == 0 || (mediaTab == 1 ? m.Resume : m.Finished)) &&
-                m.Name.Contains(libraryQuery.Trim(),StringComparison.OrdinalIgnoreCase)).OrderByDescending(m => m.Played);
-            foreach (var movie in movies)
+            var query = libraryQuery.Trim();
+            foreach (var entry in entries.OrderByDescending(e => e.Movies.Max(m => m.Played)))
             {
-                bool present = File.Exists(movie.Path);
-                var artView=art.Picture(movie.Selection.Film?.Poster,8);
-                artView.Width=62; artView.Height=86;
-                string status=movie.Finished ? "Watched" : movie.Resume ? Format.Time(movie.Duration-movie.Position) + " left" : "";
-                var meta=Format.Join(Media.Extension(movie.Path).ToUpperInvariant(),Format.Bytes(movie.Bytes),status);
-                var info=Stack(7,Txt(movie.Name,16,Ink,SemiBold).Hint(movie.Name),Txt(meta,12.5,Dim),
-                    Txt(present ? movie.Path : "File missing · " + movie.Path,12,present ? Dim : Bad).Hint(movie.Path));
-                if (movie.Resume) info.Children.Add(Bar(movie.Progress));
-                var play=Btn(movie.Resume ? "Resume" : "Play",() => Play(movie),"play","primary");
-                play.IsEnabled=present;
-                var menu=Tool("dots","Video options",() => VideoOptions(movie));
-                var data=Columns("Auto,*,Auto",15,artView,info.Align(HorizontalAlignment.Stretch),Row(9,play,menu));
-                list.Children.Add(Box(data,Tile,14,12,Rim));
+                if (!entry.Movies.Any(MatchesTab)) continue;
+                if (!entry.Name.Contains(query,StringComparison.OrdinalIgnoreCase) &&
+                    !entry.Movies.Any(m => m.Name.Contains(query,StringComparison.OrdinalIgnoreCase))) continue;
+                list.Children.Add(entry.IsShow ? ShowRow(entry) : MovieRow(entry.Movies[0]));
             }
             if (list.Children.Count == 0) list.Children.Add(Empty("search","No videos here","Try a different filter or open another video."));
             items.Child=list;
@@ -47,7 +42,103 @@ internal sealed partial class MainWindow
         Refresh();
         return stack;
     }
-    private void VideoOptions(Movie movie)
+
+    private Control ShowRow(LocalEntry entry)
+    {
+        var seasons=entry.Seasons;
+        var total=seasons.Sum(s => s.Count);
+        var watched=seasons.Sum(s => s.Watched);
+        var resume=seasons.SelectMany(s => s.Episodes).Where(e => e.Movie.Resume && MatchesTab(e.Movie))
+            .MaxBy(e => e.Movie.Played);
+        var preferred=resume?.Episode.Season ?? seasons.First(s => s.Episodes.Any(e => MatchesTab(e.Movie))).Number;
+        void Browse()
+        {
+            history.Push(route with { Offset=scroll.Offset.Y });
+            Navigate(new(Page.Library,LocalShow:entry.Id,SeasonNumber:preferred));
+        }
+        var poster=entry.Film == null ? Box(IconOf("tv",24,Dim).Centered(),Raised,0,8) : art.Picture(entry.Film.Poster,8);
+        poster.Width=62; poster.Height=86;
+        var details=Format.Join(seasons.Length == 1 ? seasons[0].Name : $"{seasons.Length} seasons",
+            total == 1 ? "1 episode" : $"{total} episodes",watched == 0 ? null : $"{watched} watched");
+        var info=Stack(8,Txt(entry.Name,16,Ink,SemiBold).Hint(entry.Name),Txt(details,13,Dim));
+        if (resume != null) info.Children.Add(Txt($"In progress  ·  {resume.Episode.Code}",12,Accent));
+        if (watched > 0) info.Children.Add(Bar((double)watched/total));
+        var data=Columns("Auto,*,Auto",15,poster,info.Align(HorizontalAlignment.Stretch),Row(8,Txt("Browse seasons",13,Soft,SemiBold),IconOf("next",17,Dim)));
+        return Click(Box(data,Tile,14,12,Rim),"Browse " + entry.Name,Browse).Align(HorizontalAlignment.Stretch);
+    }
+
+    private Control LocalShowView(LocalEntry show)
+    {
+        var seasons=show.Seasons;
+        int index=Math.Max(0,Array.FindIndex(seasons,s => s.Number == route.SeasonNumber));
+        var season=seasons[index];
+        var picker=Options(seasons.Select(s => s.Name),index,i =>
+        {
+            if (i == index) return;
+            route=route with {SeasonNumber=seasons[i].Number};
+            Draw();
+        },"Season");
+        var play=Btn(season.Number == 0 ? "Play specials" : "Play " + season.Name,
+            () => PlayQueue(season.Playlist(),restart:true),"play","primary").Hint("Replace the queue and play from the first saved episode");
+        var queued=season.Episodes.Where(e => State.PlayQueue.Contains(e.Movie.Id)).DistinctBy(e => e.Episode.Number).Count() == season.Count;
+        var add=Btn(queued ? "Queued" : "Queue season",() =>
+        {
+            State.QueueSeason(season);
+            session.Save();
+            Toast(season.Name + " added to queue");
+        },queued ? "check" : "plus");
+        add.IsEnabled=!queued;
+        var controls=Columns("Auto,*,Auto",12,picker,Txt($"{season.Watched} of {season.Count} watched",13,Dim),Row(9,add,play));
+        var list=Stack(12);
+        foreach (var item in season.Episodes)
+            list.Children.Add(MovieRow(item.Movie,item.Label,() => PlayQueue(season.Playlist(item))));
+        return Stack(18,Heading(show.Name,Btn("On This PC",Back,"left","ghost")),QueueBar(),controls,list);
+    }
+
+    private Control QueueBar()
+    {
+        var queue=State.QueuedMovies();
+        if (queue.Length == 0) return new Border { IsVisible=false };
+        void ShowQueue()
+        {
+            var rows=Stack(7);
+            foreach (var item in queue)
+            {
+                var button=Btn(item.PlaybackTitle,() =>
+                {
+                    Dismiss();
+                    PlayQueue(queue.SkipWhile(m => m != item));
+                },"play");
+                button.HorizontalAlignment=HorizontalAlignment.Stretch;
+                button.HorizontalContentAlignment=HorizontalAlignment.Left;
+                rows.Children.Add(button);
+            }
+            Modal("Queue",rows);
+        }
+        var open=Btn($"Queue ({queue.Length})",ShowQueue,style:"ghost",tint:Accent);
+        var play=Btn(queue[0].Resume ? "Resume queue" : "Play queue",() => PlayQueue(queue),"play");
+        var clear=Tool("close","Clear queue",() => { State.PlayQueue.Clear(); session.Save(); });
+        return Box(Columns("Auto,*,Auto",12,open,Txt(queue[0].PlaybackTitle,14,Soft),Row(8,play,clear)),Tile,9,11,Rim);
+    }
+
+    private Control MovieRow(Movie movie, string? label = null, Action? playFromHere = null)
+    {
+        bool present = File.Exists(movie.Path);
+        var artView=art.Picture(movie.Selection.Film?.Poster,8);
+        artView.Width=62; artView.Height=86;
+        string status=movie.Finished ? "Watched" : movie.Resume ? Format.Time(movie.Duration-movie.Position) + " left" : "";
+        var meta=Format.Join(Media.Extension(movie.Path).ToUpperInvariant(),Format.Bytes(movie.Bytes),status);
+        var info=Stack(7,Txt(label ?? movie.Name,16,Ink,SemiBold).Hint(movie.Name),Txt(meta,12.5,Dim),
+            Txt(present ? movie.Path : "File missing · " + movie.Path,12,present ? Dim : Bad).Hint(movie.Path));
+        if (movie.Resume) info.Children.Add(Bar(movie.Progress));
+        var play=Btn(movie.Resume ? "Resume" : "Play",() => Play(movie),"play","primary");
+        play.IsEnabled=present;
+        var menu=Tool("dots","Video options",() => VideoOptions(movie,playFromHere));
+        var data=Columns("Auto,*,Auto",15,artView,info.Align(HorizontalAlignment.Stretch),Row(9,play,menu));
+        return Box(data,Tile,14,12,Rim);
+    }
+
+    private void VideoOptions(Movie movie, Action? playFromHere)
     {
         var file=Btn("Show in Explorer",() => { Dismiss(); ShowFolder(movie.Path,true); },"folder");
         var restart=Btn("Play from beginning",() => { Dismiss(); Play(movie,true); },"play");
@@ -58,8 +149,17 @@ internal sealed partial class MainWindow
             session.Save(); Dismiss();
         },"check");
         var remove=Btn("Remove from library",() => Ask("Remove from library?",
-            "The video will remain on disk. You can open it again at any time.","Remove",() => { State.Movies.Remove(movie); session.Save(); }),"close","ghost",Bad);
-        Modal("Video options",Stack(13,Copy(movie.Name),restart,file,watched,remove),430);
+            "The video will remain on disk. You can open it again at any time.","Remove",() => { State.Remove(movie); session.Save(); }),"close","ghost",Bad);
+        var add=Btn("Add to queue",() =>
+        {
+            Dismiss();
+            if (State.AddToQueue(movie)) { session.Save(); Toast("Added to queue"); }
+            else Toast("Already in the queue");
+        },"plus");
+        var actions=Stack(13,Copy(movie.PlaybackTitle),restart);
+        if (playFromHere != null) actions.Children.Add(Btn("Play from here",() => { Dismiss(); playFromHere(); },"play"));
+        actions.Children.AddRange([add,file,watched,remove]);
+        Modal("Video options",actions,430);
     }
     private Control SettingsView()
     {
@@ -94,7 +194,7 @@ internal sealed partial class MainWindow
             IsEnabled=!Program.CompatibilityRuntime,Foreground=Soft };
         software.IsCheckedChanged += (_,_) => { State.SoftwareVideo=software.IsChecked == true; session.Save(false); };
         var video=Stack(8,Txt("Playback",16,Ink,SemiBold),software,Copy("Try this if a video has sound but no picture. The change applies the next time you open a video.",Dim));
-        var about=Stack(11,Txt("Spool for Windows  ·  1.1.0",16,Ink,SemiBold),
+        var about=Stack(11,Txt("Spool for Windows  ·  1.2.0",16,Ink,SemiBold),
             Copy("Search uses Cinemeta and Internet Archive. Opening a title queries Torrentio. When connected, Spool checks torrent hashes with TorBox. Only download media you have permission to use.",Dim),
             Row(10,Btn("Keyboard shortcuts",Shortcuts,"pc"),Btn("Acknowledgements",Notices,"file","ghost",Soft)));
         return Stack(18,Heading("Settings"),Box(access,Tile,21,13,Rim),Box(storage,Tile,21,13,Rim),Box(video,Tile,21,13,Rim),Box(about,Tile,21,13,Rim));

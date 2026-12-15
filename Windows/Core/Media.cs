@@ -42,15 +42,14 @@ public sealed record Episode(int Season, int Number, string Name = "")
 {
     [JsonIgnore] public string Code => $"S{Season:D2}E{Number:D2}";
     public override string ToString() => Format.Join(Code, Name);
-    public static Episode? Parse(string file)
+    public static Episode? Parse(string file) => MatchTag(Media.Leaf(file))?.Episode ?? MatchTag(file)?.Episode;
+
+    internal static (string Prefix, Episode Episode)? MatchTag(string text)
     {
-        foreach (var part in new[] { Media.Leaf(file), file })
-        {
-            var m = Regex.Match(part, @"(?:^|[^a-z0-9])(?:s(\d{1,3})[ ._-]*e|(\d{1,3})x)(\d{1,4})(?:[^0-9]|$)",
-                RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-            if (m.Success && int.TryParse(m.Groups[1].Value + m.Groups[2].Value, out var s)
-                && int.TryParse(m.Groups[3].Value, out var n)) return new(s,n);
-        }
+        var match = Regex.Match(text, @"(?:^|[^a-z0-9])(?:s(\d{1,3})[ ._-]*e|(\d{1,3})x)(\d{1,4})(?:[^0-9]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (match.Success && int.TryParse(match.Groups[1].Value + match.Groups[2].Value, out var season)
+            && int.TryParse(match.Groups[3].Value, out var number)) return (text[..match.Index],new(season,number));
         return null;
     }
 }
