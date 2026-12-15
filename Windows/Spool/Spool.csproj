@@ -17,6 +17,7 @@
     <PackageReference Include="LibVLCSharp.Avalonia" Version="3.10.2" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
     <AvaloniaResource Include="Assets/**" />
+    <Content Include="../../LICENSE" Link="Notices/Spool-MIT.txt" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="Notices/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

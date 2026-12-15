@@ -15,6 +15,7 @@ if [[ ! -e .build/Spool.icns || Scripts/Icon.swift -nt .build/Spool.icns || Sour
 fi
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp .build/Spool.icns Resources/Acknowledgements.txt "$app/Contents/Resources/"
+install -m 644 LICENSE "$app/Contents/Resources/Spool-MIT.txt"
 install -m 644 .build/checkouts/MPVKit/LICENSE "$app/Contents/Resources/LGPL-3.0.txt"
 cp Resources/GPL-3.0.txt "$app/Contents/Resources/"
 install -m 755 "$products/Spool" "$app/Contents/MacOS/Spool"

@@ -57,6 +57,8 @@ def verify_app(app, arch):
             raise ValueError(f"Wrong native architecture: {path}")
     if list((app / "libvlc").iterdir()) != [vlc]:
         raise ValueError("Unexpected additional player architecture")
+    if (app / "Notices/Spool-MIT.txt").read_bytes() != (ROOT.parent / "LICENSE").read_bytes():
+        raise ValueError("The bundled Spool license does not match LICENSE")
     for file in ["Spool.dll", "Spool.Core.dll", "Spool.runtimeconfig.json", "Avalonia.Win32.dll",
                  "LibVLCSharp.dll", "System.Security.Cryptography.ProtectedData.dll", "Notices/Acknowledgements.txt"]:
         if not (app / file).is_file():
@@ -67,10 +69,10 @@ def verify_app(app, arch):
     print(f"Verified {arch} executable, .NET, player and {len(list(vlc.glob('plugins/**/*.dll')))} native plugins", flush=True)
 
 
-def write_zip(target, root, files, prefix):
+def write_zip(target, root, files, prefix=""):
     with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=7) as out:
         for file in sorted(files):
-            out.write(file, prefix + "/" + file.relative_to(root).as_posix())
+            out.write(file, (Path(prefix) / file.relative_to(root)).as_posix())
     with zipfile.ZipFile(target) as archive:
         error = archive.testzip()
         if error:
@@ -146,7 +148,7 @@ def main():
         files = [p for p in ROOT.rglob("*") if p.is_file() and
                  not any(name in {"bin", "obj", "__pycache__"} or name.startswith(".") for name in p.relative_to(ROOT).parts)
                  and p.suffix in {".md",".nsi",".cs",".csproj",".props",".axaml",".py",".ico",".bmp",".manifest",".txt",".ps1",".json"}]
-        write_zip(source, ROOT, files, "Windows")
+        write_zip(source, ROOT.parent, [ROOT.parent / "LICENSE", *files])
         artifacts.append(source)
         checksum_file = directory / "SHA256SUMS-Windows"
         checksum_file.write_text("".join(f"{sha256(file)}  {file.name}\n" for file in artifacts), encoding="ascii")

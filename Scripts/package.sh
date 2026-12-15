@@ -11,7 +11,7 @@ codesign --verify --deep --strict --verbose=2 "$stage/unpacked/Spool.app"
 cmp dist/Spool.app/Contents/MacOS/Spool "$stage/unpacked/Spool.app/Contents/MacOS/Spool"
 
 mkdir "$stage/Spool"
-cp -R Package.swift Package.resolved README.md .gitignore docs Resources Scripts Sources Tests "$stage/Spool/"
+cp -R Package.swift Package.resolved README.md LICENSE .gitignore docs Resources Scripts Sources Tests "$stage/Spool/"
 # Keep the cross-platform links in the README usable from the Mac source archive.
 mkdir -p "$stage/Spool/Windows/Spool/Notices"
 cp Windows/README.md "$stage/Spool/Windows/"

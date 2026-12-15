@@ -99,3 +99,7 @@ Open **Downloads** and choose **Check link** on the failed or paused transfer. S
 The Mac app uses SwiftUI, AppKit, and mpv. The Windows app uses .NET, Avalonia, and LibVLC. Each guide covers setup, shortcuts, troubleshooting, and building from source.
 
 **[Mac guide](docs/macOS.md)** · **[Windows guide](Windows/README.md)** · [Mac acknowledgements](Resources/Acknowledgements.txt) · [Windows acknowledgements](Windows/Spool/Notices/Acknowledgements.txt)
+
+## License
+
+Spool’s source code is available under the [MIT License](LICENSE). Third-party libraries, artwork, and media retain their own licenses.
