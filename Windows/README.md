@@ -2,6 +2,8 @@
 
 Search for movies and TV shows, send a download to TorBox, save the files to your PC and watch them offline. The app includes .NET and a LibVLC player with support for MP4, MKV, WebM, AVI and other video formats.
 
+**Spool does not host or own any videos.** Videos come from your device or third-party sources.
+
 ## Install or update
 
 | Your Windows PC | Installer | Portable ZIP |

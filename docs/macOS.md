@@ -1,5 +1,7 @@
 # Spool for Mac
 
+**Spool does not host or own any videos.** Videos come from your device or third-party sources.
+
 ## Install or update
 
 [Download Spool for Apple silicon](https://github.com/perkinsjr/spool/releases/latest/download/Spool-macOS-arm64.zip) on macOS 14 or later. Quit Spool if it’s already running, unzip the file, and drag **Spool** into **Applications**. Open it from there or search for Spool in Spotlight.

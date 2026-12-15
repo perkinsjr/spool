@@ -19,6 +19,10 @@
   <a href="https://github.com/perkinsjr/spool/releases/latest">All downloads</a>
 </p>
 
+<p align="center">
+  <strong>Spool does not host or own any videos.</strong> Videos come from your device or third-party sources.
+</p>
+
 ![Spool on Mac showing Season 18 of a sample series, with two episodes watched and four left in the queue](docs/season.png)
 
 ## Right where you left off
