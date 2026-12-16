@@ -118,6 +118,19 @@ public sealed class TorBox(Network network)
         return item.Id == id ? item : throw new UserError("TorBox returned a different item. Refresh Downloads.");
     }
 
+    public async Task Delete(CloudId id, string key, CancellationToken ct)
+    {
+        if (id.Number <= 0) throw new UserError("Refresh TorBox before deleting this item.");
+        // Web control takes webdl_id, unlike requestdl. Never issue a bulk operation.
+        var (path, body) = id.Kind switch
+        {
+            CloudKind.Torrent => ("torrents/controltorrent", JsonContent.Create(new { operation = "delete", torrent_id = id.Number })),
+            CloudKind.Web => ("webdl/controlwebdownload", JsonContent.Create(new { operation = "delete", webdl_id = id.Number })),
+            _ => throw new UserError("Unsupported TorBox download.")
+        };
+        await Request(path,ct,key,body).ConfigureAwait(false);
+    }
+
     public async Task<HashSet<string>> Cached(IEnumerable<string> hashes, string key, CancellationToken ct)
     {
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

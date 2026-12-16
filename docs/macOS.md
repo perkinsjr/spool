@@ -36,9 +36,19 @@ Spool groups catalog downloads and recognizes common import names such as `Show.
 
 Spool adds a shared season pack once and saves the matching episodes individually. If a file is ambiguous, use **Downloads → TorBox → Choose files**. **Stop** finishes the current request and leaves earlier additions in place. To fill gaps later, open **Download season** again.
 
+## Delete from TorBox
+
+In **Downloads → TorBox**, click the trash icon next to a torrent or web download. Check its name and choose **Delete from TorBox**. If you have a transfer for that item, finish or cancel it in **To Mac** first. You can still use **Stop tracking on this Mac** to leave the download on TorBox.
+
+For automatic cleanup, connect your account and turn on **Settings → Downloads → Delete from TorBox after download**. The switch starts off for each account on this Mac. Turning it on leaves earlier downloads alone.
+
+Spool checks the saved videos on disk and waits for every main video in a pack and all selected transfers to finish. A paused, failed or cancelled transfer keeps the item on TorBox. If cleanup fails, you can retry with the trash icon. Your local copy stays in place.
+
+Both actions permanently remove the whole [torrent](https://api-docs.torbox.app/operations/control_torrent) or [web download](https://api-docs.torbox.app/operations/control_web_download) from your account, including unselected extras and subtitles.
+
 ## Sign-in and app lock
 
-The **Spool 1.3.0 download on GitHub** uses session-only sign-in for new connections. If you’re upgrading from 1.2.0, Spool can still read or remove your existing login Keychain item. macOS may ask you to allow access after an update.
+The **Spool download on GitHub** uses session-only sign-in for new connections. If you’re upgrading from 1.2.0, Spool can still read or remove your existing login Keychain item. macOS may ask you to allow access after an update.
 
 - **Session only** applies to both browser and API-key sign-ins. Spool holds the key in memory while connected. Closing the last window quits Spool. Reconnect to resume TorBox jobs.
 - **Remember me on this Mac** is available with a provisioned build. Its [Data Protection Keychain](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains) item is limited to Spool’s signed access group. The item uses [WhenUnlockedThisDeviceOnly](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly) and has sync disabled. On upgrade, Spool copies the old login into this Keychain, reads it back, and then removes the previous copy. If macOS denies access, Spool reports the problem. Use a build signed for the same Keychain group to manage an existing protected login.
@@ -51,7 +61,7 @@ The **Spool 1.3.0 download on GitHub** uses session-only sign-in for new connect
 - **Add link** accepts a magnet, a BitTorrent info hash, an HTTPS torrent URL, a local `.torrent` file, or a direct HTTP or HTTPS file link. TorBox handles torrent transfers and web downloads. Spool can also save supported public W3C and Internet Archive video links directly.
 - Search uses Cinemeta and Internet Archive. Opening a catalog title queries Torrentio with its public title and episode IDs. Posters load from MetaHub or Internet Archive. When connected, Spool sends torrent hashes to TorBox for cache checks. Third-party availability, file quality, and TorBox plan and host limits vary. Only download media you have permission to use.
 - Change the default folder, `~/Movies/Spool`, in **Settings**. This changes the location for future transfers. **Open folder** shows completed files. Removing a video from the library leaves its original file in place.
-- Spool runs two local transfers at a time. Keep it running to process the queue. Interrupted transfers resume on launch when the account is available and the server supports byte ranges. Paused transfers wait for you to press **Resume**. Cancel removes the partial copy on your Mac. No action in Spool deletes files from your TorBox account.
+- Spool runs two local transfers at a time. Keep it running to process the queue. Interrupted transfers resume on launch when the account is available and the server supports byte ranges. Paused transfers wait for you to press **Resume**. Cancel removes only the partial copy on your Mac.
 - Your watchlist, file paths, queue, and playback positions are saved in `~/Library/Application Support/Spool/Library.json`. TorBox jobs keep IDs. The app requests temporary links over HTTPS, checks the destination on every redirect, and keeps signed links out of its library and logs.
 
 ## Shortcuts

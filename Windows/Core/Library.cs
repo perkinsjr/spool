@@ -20,6 +20,7 @@ public sealed class Transfer
     public long Size { get; init; }
     public Selection Selection { get; init; } = new();
     public Phase Phase { get; set; }
+    public bool KeepOnTorBox { get; set; }
     public string? Error { get; set; }
     [JsonIgnore] public string Partial => Path.Combine(Folder, $".spool-{Id:N}.part");
     [JsonIgnore] public long Received { get; set; }
@@ -55,6 +56,7 @@ public sealed partial class Library
     public List<Transfer> Transfers { get; init; } = [];
     public string Folder { get; set; } = DefaultFolder;
     public bool Automatic { get; set; } = true;
+    public HashSet<long> AutoDeleteUsers { get; init; } = [];
     public bool SoftwareVideo { get; set; }
     public int Volume { get; set; } = 80;
 
@@ -110,7 +112,7 @@ public sealed class LibraryStore(string directory)
 
     private static void Validate(Library state)
     {
-        if (!Path.IsPathFullyQualified(state.Folder) || state.Watchlist == null || state.Pending == null ||
+        if (!Path.IsPathFullyQualified(state.Folder) || state.AutoDeleteUsers == null || state.Watchlist == null || state.Pending == null ||
             state.Movies == null || state.Transfers == null || state.Movies.Any(m => !Path.IsPathFullyQualified(m.Path) || !Media.Video(m.Path)) ||
             state.Transfers.Any(t => !Path.IsPathFullyQualified(t.Folder) || !(Media.Video(t.Filename) || Media.Subtitle(t.Filename)) ||
                 (t.Origin != null ? t.PublicSource != null : t.PublicSource == null || !Links.PublicVideo(t.PublicSource))))

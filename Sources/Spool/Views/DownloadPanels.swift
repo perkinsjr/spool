@@ -152,7 +152,9 @@ struct FilesPanel: View {
                 let chosen = available.filter { selected.contains($0.id) }
                 let visible = files.filter { search.trimmed.isEmpty || $0.name.localizedCaseInsensitiveContains(search.trimmed) }
                 Text(item.name).font(.headline).lineLimit(2).truncationMode(.middle)
-                if !item.ready {
+                if model.deleting.contains(id) {
+                    ProgressView("Checking TorBox…")
+                } else if !item.ready {
                     Text("These files are no longer ready on TorBox. Refresh Downloads to check their status.").foregroundStyle(Color.soft)
                 } else if files.isEmpty {
                     Text("No supported videos or subtitles are available in this download.").foregroundStyle(Color.soft)
@@ -188,6 +190,10 @@ struct FilesPanel: View {
                         }.padding(.horizontal, 10)
                     }.frame(height: min(310, max(100, CGFloat(files.count) * 41)))
                         .background(Color.ink, in: RoundedRectangle(cornerRadius: 10))
+                    if model.autoDeleteFromTorBox {
+                        Text("Auto-delete is on. Once every main video is saved, TorBox will remove this entire item, including unselected extras and subtitles.")
+                            .font(.callout).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                    }
                     HStack {
                         Text(chosen.isEmpty ? "Choose files to save" : "\(chosen.count) selected  ·  \(Format.bytes(chosen.reduce(0) { $0 &+ $1.size }))")
                             .foregroundStyle(Color.soft)

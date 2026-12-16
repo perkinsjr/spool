@@ -108,6 +108,9 @@ import ScreenCaptureKit
                                       available: true, files: [CloudFile(id: 1, name: "Sintel.mp4", size: 751_000_000)])
                 model.cloud = [two,one,three]
                 model.state.pending = [PendingSave(user: user, item: two.id, selection: Selection(), automatic: true, name: two.name)]
+                model.autoDeleteFromTorBox = true
+                model.navigate(.settings)
+                try await capture("torbox-cleanup")
                 model.navigate(.downloads)
                 model.showingTransfers = false
                 try await capture("torbox")
@@ -120,6 +123,7 @@ import ScreenCaptureKit
                 model.state.transfers = [entry]
                 model.progress[entry.id] = TransferProgress(received: 401_000_000, total: 751_000_000, speed: 8_000_000)
                 try await capture("transfer")
+                model.autoDeleteFromTorBox = false
                 model.profile = nil
                 model.state.pending = []
                 model.state.transfers = []

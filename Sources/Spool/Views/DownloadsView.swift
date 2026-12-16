@@ -134,6 +134,7 @@ struct DownloadsView: View {
 
 private struct CloudRow: View {
     @Environment(AppModel.self) private var model
+    @State private var confirmation: (item: CloudItem, session: UUID)?
     let item: CloudItem
     private var tracked: PendingSave? { model.pending.first { $0.item == item.id } }
     private var videos: [CloudFile] { item.files.filter(\.isPlayable) }
@@ -162,7 +163,9 @@ private struct CloudRow: View {
                 if !item.ready && !item.stopped { DownloadBar(value: item.progress) }
             }
             Spacer(minLength: 2)
-            if item.ready {
+            if model.deleting.contains(item.id) {
+                ProgressView().controlSize(.small).frame(width: 32, height: 32)
+            } else if item.ready {
                 if let single, let local = model.downloaded(item, single) {
                     Button { model.play(local) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(ActionStyle(.secondary, compact: true))
                 } else if let single, model.queued(item, single) {
@@ -178,14 +181,30 @@ private struct CloudRow: View {
                         .buttonStyle(ActionStyle(.secondary, compact: true))
                 }
             }
-            if tracked != nil {
+            if tracked != nil && !model.deleting.contains(item.id) {
                 Menu {
                     Button("Stop tracking on this Mac") { model.stopTracking(item.id) }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 22, height: 28)
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
+            if !model.deleting.contains(item.id) {
+                GlyphButton(symbol: "trash", help: "Delete from TorBox", tint: .soft) {
+                    if model.hasTransfers(for: item.id) {
+                        model.alert = "Finish or cancel this item’s transfers in Downloads → To Mac before deleting it from TorBox."
+                    } else { confirmation = (item, model.generation) }
+                }
+            }
         }.plate()
+        .alert("Delete from TorBox?", isPresented: Binding(get: { confirmation != nil },
+            set: { if !$0 { confirmation = nil } }), presenting: confirmation) { target in
+            Button("Keep", role: .cancel) {}
+            Button("Delete from TorBox", role: .destructive) {
+                Task { await model.deleteFromTorBox(target.item, session: target.session) }
+            }
+        } message: { target in
+            Text("This permanently removes “\(target.item.name)” and all its files from TorBox. Any pending save will stop. Files on your Mac stay in place.")
+        }
     }
 }
 

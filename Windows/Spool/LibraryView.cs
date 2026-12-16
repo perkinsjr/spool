@@ -209,7 +209,17 @@ internal sealed partial class MainWindow
         var change = Btn("Change folder",() => _ = ChooseFolder(),"folder");
         var automatic = new CheckBox { Content="Save videos to this PC when they’re ready on TorBox", IsChecked=State.Automatic, Foreground=Soft };
         automatic.IsCheckedChanged += (_,_) => { State.Automatic=automatic.IsChecked == true; session.Save(false); };
-        var storage=Stack(15,Columns("*,Auto",18,folder,change),automatic,
+        const string cleanupLabel = "Delete from TorBox after download";
+        var cleanup = new CheckBox { Content=cleanupLabel, IsChecked=session.AutoDeleteFromTorBox,
+            IsEnabled=account != null, Foreground=Soft }.Named(cleanupLabel);
+        cleanup.Click += (_,_) =>
+        {
+            session.AutoDeleteFromTorBox = cleanup.IsChecked == true;
+            cleanup.IsChecked = session.AutoDeleteFromTorBox;
+        };
+        var cleanupInfo = Copy(account == null ? "Connect TorBox to set this for your account." :
+            "Once every main video is saved on this PC, Spool permanently deletes the entire TorBox item, including extras and subtitles.",Dim);
+        var storage=Stack(15,Columns("*,Auto",18,folder,change),automatic,Stack(2,cleanup,cleanupInfo),
             Btn("Open download folder",() => ShowFolder(State.Folder),"open","ghost",Accent).StartAt());
         void Notices()
         {
@@ -225,7 +235,7 @@ internal sealed partial class MainWindow
             IsEnabled=!Program.CompatibilityRuntime,Foreground=Soft };
         software.IsCheckedChanged += (_,_) => { State.SoftwareVideo=software.IsChecked == true; session.Save(false); };
         var video=Stack(8,Txt("Playback",16,Ink,SemiBold),software,Copy("Try this if a video has sound but no picture. The change applies the next time you open a video.",Dim));
-        var about=Stack(11,Txt("Spool for Windows  ·  1.3.0",16,Ink,SemiBold),
+        var about=Stack(11,Txt("Spool for Windows  ·  1.4.0",16,Ink,SemiBold),
             Copy("Search uses Cinemeta and Internet Archive. Opening a title queries Torrentio. When connected, Spool checks torrent hashes with TorBox. Only download media you have permission to use.",Dim),
             Row(10,Btn("Keyboard shortcuts",Shortcuts,"pc"),Btn("Acknowledgements",Notices,"file","ghost",Soft)));
         return Stack(18,Heading("Settings"),Box(access,Tile,21,13,Rim),Box(security,Tile,21,13,Rim),Box(storage,Tile,21,13,Rim),Box(video,Tile,21,13,Rim),Box(about,Tile,21,13,Rim));

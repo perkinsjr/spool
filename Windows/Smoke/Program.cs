@@ -25,7 +25,7 @@ internal static class Smoke
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Length < 2) { Console.WriteLine("Usage: Spool.Smoke outputFolder samplesFolder [ui|play|cloud|series|security|all]"); return 2; }
+        if (args.Length < 2) { Console.WriteLine("Usage: Spool.Smoke outputFolder samplesFolder [ui|play|cloud|series|security|cleanup|all]"); return 2; }
         root = Path.GetFullPath(args[0]); samples=Path.GetFullPath(args[1]);
         mode = args.Length > 2 ? args[2] : "all";
         foreground=args.Contains("--foreground");
@@ -34,6 +34,7 @@ internal static class Smoke
         var store=new LibraryStore(temp);
         store.Save(new Library { Volume=0,Folder=temp });
         Func<string,Task<bool>>? verify = null;
+        if (mode == "cleanup") fixture.AllowPublic=fixture.FailFirst=false;
         if (mode == "security")
         {
             fixture.AllowPublic=false;
@@ -43,7 +44,7 @@ internal static class Smoke
         }
         App.WindowFactory = () =>
         {
-            var network=new Network(mode is "cloud" or "security" ? fixture : null);
+            var network=new Network(mode is "cloud" or "security" or "cleanup" ? fixture : null);
             window = new MainWindow(network,temp,[],silent:true,verify:verify) { ShowActivated=false, ShowInTaskbar=false };
             if (!foreground)
             {
@@ -139,6 +140,7 @@ internal static class Smoke
                 await Capture("empty");
             }
             if (mode == "cloud") await Cloud();
+            if (mode == "cleanup") await Cleanup();
             if (mode == "security") await Security();
             if (mode == "series") await SeriesAndDirect();
             if (mode is "all" or "play")
@@ -240,6 +242,45 @@ internal static class Smoke
         await Wait(() => !session.Remembered && session.Account != null && !File.Exists(bin),"remove key while connected");
         if (File.ReadAllText(Path.Combine(temp,"Library.json")).Contains(MockTorBox.Token))
             throw new Exception("Credential in library");
+    }
+
+    private static async Task Cleanup()
+    {
+        var session = Field<Session>(window,"session")!;
+        await session.Connect(MockTorBox.Token,default,remember:false);
+        await Wait(() => session.Items.Count == 2,"two simulated TorBox items");
+        await Click("Settings");
+        var toggle = Find<CheckBox>("Delete from TorBox after download")!;
+        if (toggle.IsChecked != false) throw new Exception("Unexpected automatic deletion");
+        toggle.IsChecked=true;
+        toggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await Wait(() => session.AutoDeleteFromTorBox,"cleanup enabled in Settings");
+        toggle.BringIntoView();
+        await Capture("cleanup-settings");
+        await Click("Downloads");
+        await Click("TorBox");
+        await Capture("cleanup-items");
+        await Click("Choose files");
+        await Wait(() => Has("Auto-delete is on"),"file picker explains whole-item cleanup");
+        Find<CheckBox>("Spool S01E01.mp4")!.IsChecked=true;
+        await Click("Save to PC");
+        await Wait(() => session.Library.Movies.Count == 1 && !session.Jobs.Any() &&
+            !session.Deleting(new(CloudKind.Torrent,42)),"partial season retained");
+        await Click("TorBox");
+        await Click("Save to PC");
+        await Wait(() => session.Library.Movies.Count == 2 && session.Items.Count == 1 &&
+            fixture.Deletes.Single().Kind == CloudKind.Web,"completed web item removed automatically");
+        await Click("TorBox");
+        await Click("Delete from TorBox");
+        await Wait(() => Has("Open film collection") && Has("all its files"),"named confirmation");
+        await Capture("cleanup-confirm");
+        await Click("Keep");
+        if (fixture.Deletes.Count != 1) throw new Exception("Cancelled deletion was sent");
+        await Click("Delete from TorBox");
+        await Click("Delete from TorBox");
+        await Wait(() => session.Items.Count == 0 && fixture.Deletes.Count == 2,"manual delete");
+        if (session.Library.Movies.Count != 2 || !session.Library.Movies.All(m => File.Exists(m.Path)))
+            throw new Exception("Deletion affected local files");
     }
 
     private static async Task Cloud()

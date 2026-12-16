@@ -76,6 +76,8 @@ enum Panel: Identifiable {
     var isAdding = false
     var refreshing = false
     var cloud: [CloudItem] = []
+    var deleting: Set<CloudID> = []
+    @ObservationIgnored var cloudRevision = 0
     var cloudProblem: String?
     var hasMore = false
     var progress: [UUID: TransferProgress] = [:]
@@ -112,10 +114,13 @@ enum Panel: Identifiable {
         }
     }
 
-    func save() {
-        guard !appLock.locked, canWrite else { return }
-        do { try store.write(state) }
-        catch { alert = "Couldn’t save changes to your library. Check available space and access to \(store.directory.path)." }
+    @discardableResult func save() -> Bool {
+        guard !appLock.locked, canWrite else { return false }
+        do { try store.write(state); return true }
+        catch {
+            alert = "Couldn’t save changes to your library. Check available space and access to \(store.directory.path)."
+            return false
+        }
     }
 
     func start() async {
@@ -192,6 +197,9 @@ enum Panel: Identifiable {
 
     private func activate(_ user: Account, key token: String) {
         generation = UUID()
+        deleting.removeAll()
+        refreshing = false
+        if profile?.id != user.id { cloud.removeAll() }
         profile = user
         key = token
         connectionIssue = nil
@@ -246,6 +254,7 @@ enum Panel: Identifiable {
             state.protectedLogin = nil
         }
         cloud.removeAll()
+        deleting.removeAll()
         pageSize = 100
         refreshing = false
         connectionIssue = nil

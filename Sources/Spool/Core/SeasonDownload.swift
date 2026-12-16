@@ -173,7 +173,7 @@ extension AppModel {
                 }
                 guard generation == plan.generation else { throw CancellationError() }
                 accepted[first.release.input] = id
-                track(batch, item: id, user: user, automatic: automatic)
+                try track(batch, item: id, user: user, automatic: automatic)
                 added += batch.count
                 progress(added)
             } catch {

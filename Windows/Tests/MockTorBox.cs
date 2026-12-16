@@ -19,6 +19,11 @@ internal sealed class MockTorBox : HttpMessageHandler
     public bool SlowFiles = false;
     private int active;
     public readonly ConcurrentQueue<string> Errors = new();
+    public readonly ConcurrentQueue<CloudId> Deletes = new();
+    private readonly ConcurrentDictionary<CloudId,bool> removed = new();
+    public bool RefuseDelete = false;
+    public bool IncompleteLookup = false;
+    public int ItemDelay = 0;
     private readonly HttpMessageInvoker publicClient=new(new SocketsHttpHandler { AllowAutoRedirect=false,UseCookies=false });
     protected override void Dispose(bool disposing)
     {
@@ -69,6 +74,22 @@ internal sealed class MockTorBox : HttpMessageHandler
             if (FailAccount) return Json(new { success=false,error="INVALID_API_TOKEN",detail=Token },401);
             Require(auth?.Scheme == "Bearer" && auth.Parameter is Token or Other,"Bearer only on TorBox API");
             if (path.EndsWith("/user/me")) return Ok(new { id=auth!.Parameter == Other ? 66L : 55L,email="test@example.invalid" });
+            if (path is "/v1/api/torrents/controltorrent" or "/v1/api/webdl/controlwebdownload")
+            {
+                bool web = path.Contains("/webdl/");
+                Require(query == "" && r.Method == HttpMethod.Post && r.Content?.Headers.ContentType?.MediaType == "application/json",
+                    "Delete must use an authenticated JSON POST");
+                var body = JsonSerializer.Deserialize<JsonElement>(await r.Content!.ReadAsStringAsync(ct));
+                Require(body.EnumerateObject().Count() == 2 && body.GetProperty("operation").GetString() == "delete",
+                    "Delete exactly one item");
+                long number = body.GetProperty(web ? "webdl_id" : "torrent_id").GetInt64();
+                Require(number == (web ? 43 : 42) && auth!.Parameter == Token,"Correct account, download type and ID");
+                var id = new CloudId(web ? CloudKind.Web : CloudKind.Torrent,number);
+                Deletes.Enqueue(id);
+                if (RefuseDelete) return Json(new { success=false, error="FAILED", detail=Token });
+                removed[id] = true;
+                return web ? Json(new { success=true }) : Json(new { success=true, data=(object?)null });
+            }
             if (path.EndsWith("/createtorrent"))
             {
                 var data=await r.Content!.ReadAsStringAsync(ct);
@@ -105,11 +126,18 @@ internal sealed class MockTorBox : HttpMessageHandler
                         new { id=6,name="invalid.mkv",size=40,infected=true }
                     ]
             };
-            if (path.EndsWith("/myitem")) return Ok(item);
+            var cloudId = new CloudId(single ? CloudKind.Web : CloudKind.Torrent,item.id);
+            if (path.EndsWith("/myitem"))
+            {
+                if (ItemDelay > 0) await Task.Delay(ItemDelay,ct);
+                if (removed.ContainsKey(cloudId)) return Json(new { success=false, error="NOT_FOUND" },404);
+                if (IncompleteLookup) return Ok(new { item.id, item.name, item.download_present, files = item.files.Take(1) });
+                return Ok(item);
+            }
             if (path.EndsWith("/mylist"))
             {
                 Require(query.Contains("files=true") && query.Contains("limit=100") && query.Contains("offset="),"Cloud list parameters");
-                if (EmptyList || auth!.Parameter == Other) return Ok(Array.Empty<object>());
+                if (EmptyList || auth!.Parameter == Other || removed.ContainsKey(cloudId)) return Ok(Array.Empty<object>());
                 return Ok(new[] { item });
             }
             Require(false,"Unexpected API request");

@@ -46,6 +46,12 @@ Spool recognizes `Show.S18E02.mkv`, `Show.18x02.mp4`, and `Show/Season 18/E02.mp
 
 **Already have downloads on TorBox?** Connect your account in the sidebar. Open **Downloads → TorBox**, choose a file or a collection, and save the videos and subtitles you want.
 
+**Want to clear space on TorBox?** Click the trash icon beside an item in **Downloads → TorBox** and confirm. Your local files stay put.
+
+To skip that step after each download, turn on **Settings → Delete from TorBox after download**. It starts off for each account on each device. Spool waits for every main video in a pack and any selected subtitles to finish saving. If you save just one episode of a season, the pack stays on TorBox.
+
+Both options permanently remove the entire TorBox item, including any extras and subtitles you skipped.
+
 **Want a whole season?**
 
 1. Search for a show, pick a season, and click **Download season**.
@@ -90,7 +96,7 @@ TorBox can put an account token in a download link. Spool requests a fresh link 
 <details>
 <summary><strong>Can I sign in just for tonight?</strong></summary>
 
-Yes. In Spool 1.3.0, new TorBox sign-ins last until you quit. Your videos and place in the queue stay on your computer.
+Yes. By default, new TorBox sign-ins last until you quit. Your videos and place in the queue stay on your computer.
 
 - **Mac** — The public download uses session-only sign-in. You can still use or remove a login saved by an older release. [Provisioned Mac builds](docs/macOS.md#sign-in-and-app-lock) support saving new logins in the Data Protection Keychain.
 - **Windows** — Check **Remember me on this PC** to [encrypt the key for your Windows account](Windows/README.md#sign-in-and-app-lock). Turn it off in **Settings → Security** to remove the saved key while staying connected.

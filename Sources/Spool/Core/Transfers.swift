@@ -165,6 +165,8 @@ struct Transfer: Codable, Identifiable, Sendable {
     var selection: Selection
     var phase: Phase = .queued
     var problem: String?
+    /// A sibling file was cancelled. Keep this batch on TorBox even if it was a subtitle.
+    var keepOnTorBox: Bool?
     var temporary: URL { folder.appendingPathComponent(".spool-\(id.uuidString).part") }
 }
 

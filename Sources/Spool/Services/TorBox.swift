@@ -98,6 +98,7 @@ protocol CloudService: Sendable {
     func add(_ source: SourceInput, key: String, cachedOnly: Bool) async throws -> CloudID
     func page(_ kind: CloudKind, offset: Int, limit: Int, key: String) async throws -> [CloudItem]
     func item(_ id: CloudID, key: String) async throws -> CloudItem
+    func delete(_ id: CloudID, key: String) async throws
     func cached(_ hashes: [String], key: String) async throws -> Set<String>
     func link(_ file: RemoteFileID, key: String) async throws -> URL
 }
@@ -119,8 +120,8 @@ actor TorBox: CloudService {
     private struct Created: Decodable { let torrentId: Int64?; let webdownloadId: Int64?; let webId: Int64? }
     private struct CacheEntry: Decodable { let hash: String }
 
-    private func request<Value: Decodable>(_ path: String, key: String? = nil, query: [(String, String)] = [],
-                                            body: Data? = nil, type: String? = nil) async throws -> Value {
+    private func response(_ path: String, key: String?, query: [(String, String)] = [],
+                          body: Data?, type: String?) async throws -> Data {
         let delay = retryDate.timeIntervalSinceNow
         if delay > 0 { throw BoxError(code: "RATE_LIMIT_EXCEEDED", status: 429, delay: Int(ceil(delay))) }
         let args = query.map { "\($0.0)=\($0.1.asComponent)" }.joined(separator: "&")
@@ -149,7 +150,27 @@ actor TorBox: CloudService {
             let code = header?.error.flatMap { $0.range(of: "^[A-Z0-9_]{1,64}$", options: .regularExpression) != nil ? $0 : nil }
             throw BoxError(code: code ?? "HTTP_\(status)", status: status, delay: status == 429 ? seconds : 0)
         }
+        return data
+    }
+
+    private func request<Value: Decodable>(_ path: String, key: String? = nil, query: [(String, String)] = [],
+                                            body: Data? = nil, type: String? = nil) async throws -> Value {
+        let data = try await response(path, key: key, query: query, body: body, type: type)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(Envelope<Value>.self, from: data).data
+    }
+
+    func delete(_ id: CloudID, key: String) async throws {
+        guard id.number > 0 else { throw SpoolError("Refresh TorBox before deleting this item.") }
+        // Control uses webdl_id, while requestdl uses web_id. Never send a bulk operation.
+        let torrent = id.kind == .torrent
+        let body = try JSONSerialization.data(withJSONObject: [
+            "operation": "delete", torrent ? "torrent_id" : "webdl_id": id.number
+        ] as [String: Any])
+        // A successful control response can have null or missing data.
+        _ = try await response(torrent ? "torrents/controltorrent" : "webdl/controlwebdownload",
+                               key: key, body: body, type: "application/json")
     }
 
     func startDevice() async throws -> DeviceGrant {

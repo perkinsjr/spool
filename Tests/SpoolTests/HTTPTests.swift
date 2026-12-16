@@ -75,7 +75,7 @@ private func tempFolder() throws -> URL {
 @Suite(.serialized) struct HTTPTests {
     /// Exercise the app model, real TorBox client, transfer delegate and library together.
     /// Only the HTTP responses and credential store are substituted.
-    @Test @MainActor func connectedTransferToDisk() async throws {
+    @Test(arguments: [false, true]) @MainActor func connectedTransferToDisk(cleanup: Bool) async throws {
         let folder = try tempFolder()
         let credential = MemoryKey()
         let model = AppModel(service: api(), credentials: credential,
@@ -86,7 +86,7 @@ private func tempFolder() throws -> URL {
             model.disconnect()
             try? FileManager.default.removeItem(at: folder)
         }
-        MockProtocol.handle = { request, _ in
+        MockProtocol.handle = { request, body in
             let url = try #require(request.url)
             if url.host == "store-001.enam.tb-cdn.io" {
                 #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
@@ -102,10 +102,26 @@ private func tempFolder() throws -> URL {
             case "mylist": return ok("[\(cloudJSON)]")
             case "myitem": return ok(cloudJSON)
             case "requestdl": return ok(#""https://store-001.enam.tb-cdn.io/file?signature=expiring&token=\#(testKey.asComponent)""#)
+            case "controltorrent", "controlwebdownload":
+                #expect(cleanup)
+                let torrent = url.lastPathComponent == "controltorrent"
+                #expect(url.path == (torrent ? "/v1/api/torrents/controltorrent" : "/v1/api/webdl/controlwebdownload"))
+                #expect(url.query == nil && request.httpMethod == "POST")
+                #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer \(testKey)")
+                #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+                let json = try #require(JSONSerialization.jsonObject(with: Data(body.utf8)) as? [String: Any])
+                #expect(json.count == 2 && json["operation"] as? String == "delete")
+                #expect(json[torrent ? "torrent_id" : "webdl_id"] as? Int == 7)
+                let saved = try LibraryStore(directory: folder).load()
+                let movie = try #require(saved.movies.first { $0.origin?.item.kind == (torrent ? .torrent : .web) })
+                #expect(try Data(contentsOf: movie.path) == Data("abcdef".utf8))
+                return torrent ? ok("null") : Reply(#"{"success":true}"#)
             default: throw SpoolError("Unexpected call")
             }
         }
         try await model.connect(testKey, remember: true)
+        #expect(!model.autoDeleteFromTorBox)
+        model.autoDeleteFromTorBox = cleanup
         #expect(credential.read() == testKey)
         let sources: [SourceInput] = [.magnet("magnet:?xt=urn:btih:\(testHash)"),
                                       .direct(URL(string: "https://source.example/redirect?token=private")!)]
@@ -113,11 +129,13 @@ private func tempFolder() throws -> URL {
             let release = Release(input: input, name: "Example film")
             try await model.submit(Submission(release: release, selection: Selection()), automatic: true)
             let deadline = Date(timeIntervalSinceNow: 3)
-            while model.state.movies.count <= index && Date() < deadline {
+            while (model.state.movies.count <= index || !model.deleting.isEmpty) && Date() < deadline {
                 try await Task.sleep(for: .milliseconds(20))
                 if !model.refreshing && !model.pending.isEmpty { await model.refreshCloud() }
             }
             #expect(model.state.movies.count == index + 1)
+            let id = try #require(model.state.movies.first?.origin?.item)
+            #expect(model.cloud.contains { $0.id == id } == !cleanup)
         }
         let library = try model.store.load()
         #expect(library.pending.isEmpty && library.transfers.isEmpty)
@@ -128,6 +146,17 @@ private func tempFolder() throws -> URL {
         for secret in [testKey, testKey.asComponent, "tb-cdn", "signature=expiring", "token=private", testHash] {
             #expect(!serialized.contains(secret))
         }
+    }
+
+    @Test func deletionRequiresPositiveIDAndTorBoxSuccess() async throws {
+        let client = api()
+        MockProtocol.handle = { _, _ in
+            Issue.record("Invalid item IDs must never reach the control endpoint")
+            return ok("null")
+        }
+        await #expect(throws: SpoolError.self) { try await client.delete(CloudID(kind: .torrent, number: 0), key: testKey) }
+        MockProtocol.handle = { _, _ in Reply(#"{"success":false,"error":"FAILED","detail":"\#(testKey)"}"#) }
+        await #expect(throws: BoxError.self) { try await client.delete(CloudID(kind: .web, number: 7), key: testKey) }
     }
 
     @Test func rateLimitingRespectsRetryAfter() async throws {

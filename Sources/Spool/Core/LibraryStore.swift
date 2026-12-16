@@ -9,6 +9,8 @@ struct LibraryState: Codable, Sendable {
     var transfers: [Transfer] = []
     var folder = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0].appendingPathComponent("Spool", isDirectory: true)
     var saveAutomatically = true
+    /// Missing in older libraries. Each TorBox account must opt in independently.
+    var autoDeleteUsers: Set<Int64>?
     var hasLogin = false
     /// Older versions stored logins in the file-based login Keychain.
     var protectedLogin: Bool?

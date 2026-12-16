@@ -36,14 +36,15 @@ extension AppModel {
             throw error
         }
         guard id == generation else { return }
-        track([submission], item: cloudID, user: user, automatic: automatic)
+        try track([submission], item: cloudID, user: user, automatic: automatic)
         panel = nil
         showingTransfers = false
         navigate(.downloads)
         toast(automatic ? "Added to TorBox. Spool will save the video when it’s ready." : "Added to TorBox")
     }
 
-    func track(_ submissions: [Submission], item: CloudID, user: Int64, automatic: Bool) {
+    func track(_ submissions: [Submission], item: CloudID, user: Int64, automatic: Bool) throws {
+        guard !deleting.contains(item) else { throw SpoolError("This TorBox item is being removed. Try adding it again in a moment.") }
         guard let first = submissions.first else { return }
         let entries = submissions.map {
             PendingSave(user: user, item: item, selection: $0.selection, automatic: automatic,
@@ -61,6 +62,7 @@ extension AppModel {
     func refreshCloud() async {
         guard let key, !refreshing, profile != nil else { return }
         let current = generation
+        let revision = cloudRevision
         refreshing = true
         defer { if generation == current { refreshing = false } }
         let service = service
@@ -118,6 +120,8 @@ extension AppModel {
             }
             guard current == generation, !Task.isCancelled else { return }
         }
+        // Discard a list started before a successful deletion.
+        guard revision == cloudRevision else { return }
         let tracked = Set(pending.map(\.item))
         cloud = fetched.values.sorted {
             let lhs = tracked.contains($0.id), rhs = tracked.contains($1.id)
@@ -130,7 +134,7 @@ extension AppModel {
         var updated = false
         let selections = Dictionary(grouping: pending, by: \.item).mapValues { $0.map(\.selection) }
         for track in pending where track.automatic {
-            guard let item = fetched[track.item] else { continue }
+            guard !deleting.contains(track.item), let item = fetched[track.item] else { continue }
             if item.stopped, let index = state.pending.firstIndex(where: { $0.id == track.id }) {
                 state.pending[index].automatic = false
                 updated = true
@@ -158,7 +162,8 @@ extension AppModel {
     }
 
     func saveFiles(_ files: [CloudFile], from item: CloudItem) {
-        guard item.ready, !files.isEmpty else { return }
+        guard item.ready, !files.isEmpty, !deleting.contains(item.id),
+              cloud.contains(where: { $0.id == item.id && $0.ready && $0.files == item.files }) else { return }
         let choices = pending.filter { $0.item == item.id }
         let available = Set(item.files)
         let multiple = files.filter(\.isPlayable).count > 1

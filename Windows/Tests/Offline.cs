@@ -94,6 +94,8 @@ internal static class Offline
         Console.WriteLine("PASS  Redirects, signed tokens, link checks, sizes and resume");
         await Queue(Path.Combine(folder,"queue"));
         Console.WriteLine("PASS  Account isolation, automatic selection, pause, cancel, concurrency, restart and storage");
+        await Cleanup(Path.Combine(folder,"cleanup"));
+        Console.WriteLine("PASS  Account-specific TorBox cleanup, pack safety, failures, manual deletion and retries");
         Console.WriteLine($"PASS  {count} offline assertions");
     });
     private static void LocalPlayback(string folder)
@@ -431,6 +433,153 @@ internal static class Offline
         await Throws(() => session.AddSeason(plan,true,_ => {}),"Do not submit after changing accounts");
         Check(stub.Creates.Count==2 && stub.Box.Errors.IsEmpty,"No unexpected creates or token leakage");
         await session.Shutdown();
+    }
+
+    private static async Task Cleanup(string folder)
+    {
+        async Task Scenario(string name, Func<Session,MockTorBox,LibraryStore,Task> run)
+        {
+            var path = Path.Combine(folder,name);
+            var store = new LibraryStore(path);
+            store.Save(new Library { Folder=path });
+            var fixture = new MockTorBox();
+            using var network = new Network(fixture);
+            var session = new Session(network,store,new Memory());
+            await session.Connect(Token,default,remember:false);
+            await Until(() => session.Items.Count == 2 && !session.Refreshing,"Cleanup fixture connected");
+            try
+            {
+                Check(!session.AutoDeleteFromTorBox,"No implicit opt-in");
+                await run(session,fixture,store);
+                Check(fixture.Errors.IsEmpty,"No unexpected TorBox requests");
+            }
+            finally { await session.Shutdown(); }
+        }
+        CloudItem Pack(Session s) => s.Items.Single(i => i.Id.Kind == CloudKind.Torrent);
+        CloudItem Web(Session s) => s.Items.Single(i => i.Id.Kind == CloudKind.Web);
+        Task Finished(Session s,CloudItem item) => Until(() => !s.HasTransfers(item.Id) && !s.Deleting(item.Id),"Finalized transfers");
+
+        await Scenario("manual",async (s,box,store) =>
+        {
+            var web = Web(s);
+            s.SaveFiles(web,web.Files);
+            await Finished(s,web);
+            Check(box.Deletes.IsEmpty && s.Library.Movies.Count == 1,"Saving alone leaves the cloud copy");
+            var original = s.Account!;
+            s.AutoDeleteFromTorBox = true;
+            Check(store.Load().AutoDeleteUsers.SetEquals([original.Id]),"Account-specific setting persisted");
+            s.Disconnect();
+            await s.Connect(MockTorBox.Other,default,remember:false);
+            await Until(() => !s.Refreshing,"Account switched");
+            Check(!s.AutoDeleteFromTorBox,"New account does not inherit cleanup");
+            s.Disconnect();
+            await s.Connect(Token,default,remember:false);
+            await Until(() => !s.Refreshing,"Account reconnected");
+            await s.DeleteFromTorBox(web,original);
+            Check(box.Deletes.IsEmpty && s.AutoDeleteFromTorBox,"Old confirmation rejected and preference restored");
+            await Throws(() => s.Box.Delete(new(CloudKind.Web,-1),Token,default),"Invalid deletion ID");
+            s.Library.Pending.Add(new(original.Id,web.Id,"Web",new(),false,DateTimeOffset.UtcNow));
+            s.Library.Pending.Add(new(66,web.Id,"Other",new(),false,DateTimeOffset.UtcNow));
+            box.DelayMs=20;
+            await Task.WhenAll(s.DeleteFromTorBox(web,s.Account!),s.DeleteFromTorBox(web,s.Account!));
+            Check(box.Deletes.Single() == web.Id && s.Items.Single().Id.Kind == CloudKind.Torrent,"One confirmed remote deletion");
+            Check(store.Load().Pending.Single().User == 66 && File.Exists(s.Library.Movies.Single().Path),"Other tracking and local files retained");
+        });
+
+        await Scenario("retry",async (s,box,store) =>
+        {
+            var web = Web(s);
+            s.AutoDeleteFromTorBox = true;
+            box.FailFirst = box.RefuseDelete = true;
+            string notice = "";
+            s.Notification += value => notice = value;
+            s.SaveFiles(web,web.Files);
+            await Until(() => s.Jobs.Single().Phase == Phase.Failed,"Failure preserved");
+            await s.DeleteFromTorBox(web,s.Account!);
+            Check(box.Deletes.IsEmpty && notice.Contains("Finish or cancel"),"Failed job protected from both delete paths");
+            s.Resume(s.Jobs.Single());
+            await Finished(s,web);
+            Check(box.Deletes.Single() == web.Id && s.Items.Contains(web) && !notice.Contains(Token) &&
+                  notice.Contains("Saved locally"),"Cleanup failure is safe and redacted");
+            Check(File.ReadAllBytes(store.Load().Movies.Single().Path).SequenceEqual(box.Video),"Saved bytes survive failed cleanup");
+            box.RefuseDelete = false;
+            await s.DeleteFromTorBox(web,s.Account!);
+            Check(!s.Items.Contains(web) && box.Deletes.Count == 2,"Manual retry after automatic cleanup failed");
+        });
+
+        await Scenario("pack",async (s,box,store) =>
+        {
+            s.AutoDeleteFromTorBox = true;
+            var pack = Pack(s);
+            s.SaveFiles(pack,[pack.Files[0]]);
+            await Finished(s,pack);
+            Check(box.Deletes.IsEmpty,"One episode cannot remove a season");
+            s.SaveFiles(pack,[pack.Files[1],pack.Files[2]]);
+            var subtitle = s.Jobs.Single(t => t.Origin?.File == 3);
+            s.Pause(subtitle);
+            await Until(() => s.Library.Movies.Count == 2,"Both episodes saved");
+            Check(box.Deletes.IsEmpty,"Waiting for selected subtitle");
+            s.Resume(subtitle);
+            await Finished(s,pack);
+            Check(box.Deletes.Single() == pack.Id && s.Items.Single().Id == Web(s).Id,"Complete pack deleted exactly once");
+            Check(store.Load().Movies.All(m => File.Exists(m.Path)) && File.Exists(Path.Combine(s.Library.Folder,subtitle.Filename)),
+                "Videos and subtitles remain on disk");
+        });
+
+        await Scenario("cancel",async (s,box,_) =>
+        {
+            s.AutoDeleteFromTorBox = true;
+            var pack = Pack(s);
+            s.SaveFiles(pack,pack.Files.Take(3).ToArray());
+            s.Cancel(s.Jobs.Single(t => t.Origin?.File == 3));
+            await Finished(s,pack);
+            Check(box.Deletes.IsEmpty && s.Library.Movies.Count == 2,"Cancelled subtitle keeps remote pack");
+        });
+
+        await Scenario("truncated",async (s,box,_) =>
+        {
+            s.AutoDeleteFromTorBox = true;
+            var pack = Pack(s);
+            s.SaveFiles(pack,[pack.Files[0]]);
+            await Finished(s,pack);
+            File.WriteAllText(s.Library.Movies.Single().Path,"short");
+            s.SaveFiles(pack,[pack.Files[1]]);
+            await Finished(s,pack);
+            Check(box.Deletes.IsEmpty,"Missing bytes in an earlier episode keep remote pack");
+        });
+
+        await Scenario("incomplete",async (s,box,_) =>
+        {
+            s.AutoDeleteFromTorBox = true;
+            var pack = Pack(s);
+            box.IncompleteLookup = true;
+            s.SaveFiles(pack,[pack.Files[0]]);
+            await Finished(s,pack);
+            Check(box.Deletes.IsEmpty && s.Library.Movies.Count == 1,"Shorter file list cannot trigger deletion");
+        });
+
+        await Scenario("optout",async (s,box,_) =>
+        {
+            s.AutoDeleteFromTorBox = true;
+            var web = Web(s);
+            box.ItemDelay = 150;
+            s.SaveFiles(web,web.Files);
+            await Until(() => s.Deleting(web.Id),"Checking the current file list");
+            s.AutoDeleteFromTorBox = false;
+            await Finished(s,web);
+            Check(box.Deletes.IsEmpty,"Disabling while checking cancels cleanup");
+        });
+
+        await Scenario("library",async (s,box,store) =>
+        {
+            s.AutoDeleteFromTorBox = true;
+            var web = Web(s);
+            s.SaveFiles(web,web.Files);
+            File.Delete(store.FilePath);
+            Directory.CreateDirectory(store.FilePath);
+            await Finished(s,web);
+            Check(box.Deletes.IsEmpty && s.Library.Movies.Count == 1,"Library write failure keeps the cloud copy");
+        });
     }
 
     private static async Task Queue(string folder)

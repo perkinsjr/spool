@@ -28,6 +28,16 @@ You can also use **Add link** for a magnet, a BitTorrent hash, an HTTPS torrent 
 
 To try a public download without TorBox, search for **Big Buck Bunny**, choose the 2008 movie and select **Download** on the W3C source. Choose **Save directly to PC** for the 249 MB MP4. Spool also supports direct downloads of public Internet Archive videos.
 
+## Delete from TorBox
+
+In **Downloads → TorBox**, click the trash icon next to a torrent or web download. Check its name and choose **Delete from TorBox**. Finish or cancel any transfers for that item in **To PC** first. **Stop tracking** leaves the download on TorBox.
+
+To automate this, connect your account and enable **Settings → Download folder → Delete from TorBox after download**. The switch starts off for each account on this PC. Turning it on leaves earlier downloads alone.
+
+Spool checks the saved videos on disk and waits for every main video in a pack and all selected transfers to finish. A paused, failed or cancelled transfer keeps the item on TorBox. If cleanup fails, you can retry with the trash icon. Your local copy stays in place.
+
+Both actions permanently remove the whole [torrent](https://api-docs.torbox.app/operations/control_torrent) or [web download](https://api-docs.torbox.app/operations/control_web_download) from your account, including unselected extras and subtitles.
+
 ## Play a season on this PC
 
 Open **On This PC** and choose a show. Pick a season and click **Play Season 18** to replace the current queue and play your saved episodes in order. **Queue season** adds the season for later. You can queue more than one season, then click **Play queue**.
@@ -68,7 +78,7 @@ Use the speech-bubble control to switch audio tracks or subtitles, turn subtitle
 
 ## Sign-in and app lock
 
-Upgrading from 1.2.0 keeps your saved login. Spool 1.3.0 lets you choose how long to stay signed in.
+Upgrading from 1.2.0 keeps your saved login. You can choose how long to stay signed in.
 
 - **Remember me on this PC** starts off for both browser and API-key sign-in. Leave it off to keep the key in the running app only. Closing Spool ends that session. Reconnect to resume TorBox transfers.
 - If you opt in, [Windows Data Protection (DPAPI)](https://learn.microsoft.com/en-us/dotnet/standard/security/how-to-use-data-protection) encrypts the key for the current Windows account in `%LOCALAPPDATA%\Spool\TorBox.bin`. Spool never falls back to plaintext. The portable app uses this same per-user location.
@@ -79,7 +89,7 @@ Upgrading from 1.2.0 keeps your saved login. Spool 1.3.0 lets you choose how lon
 
 ## Transfers and privacy
 
-- The default download folder is **Videos → Spool**. Change it in Settings for future transfers. Spool runs up to two local transfers at a time while open. It resumes interrupted transfers on launch when possible. Paused transfers wait for **Resume**. Cancel removes only the partial file. Spool has no command to delete downloads from your TorBox account.
+- The default download folder is **Videos → Spool**. Change it in Settings for future transfers. Spool runs up to two local transfers at a time while open. It resumes interrupted transfers on launch when possible. Paused transfers wait for **Resume**. Cancel removes only the partial file.
 - For a failed TorBox download, choose **Downloads → To PC → Check link**. Spool requests a fresh signed link and verifies its file size with a one-byte range request. The job stays paused after verification. Choose **Resume** to save it, or **Retry** to immediately request a new link and start copying.
 - A signed URL may contain your login token. The app keeps it in memory and checks every TorBox file URL and redirect against [TorBox’s published CDN domains](https://support.torbox.app/en/articles/13181686-accessing-torbox-with-nextdns). File requests use HTTPS. If a download address is blocked, check your TorBox CDN selection.
 - `%LOCALAPPDATA%\Spool\Library.json` contains the watchlist, local paths, queue, download folder and playback positions. The app caches public artwork in the nearby Artwork folder. Preferences, local videos and progress stay on this PC. No Mac login or Mac library is included.
@@ -114,7 +124,7 @@ dotnet run --project Tests -c Release -- --cdn
 
 The live check uses public listings, a W3C sample video and a TorBox sign-in code left unapproved. The CDN check downloads a public 100 MiB TorBox test file and resumes a half copy, using about 150 MiB of traffic. Neither test uses your account.
 
-On Windows, the `security` smoke check uses a disposable DPAPI credential, a simulated TorBox account and scripted verification outcomes. It checks the lock and sign-in controls without media files or a Windows Hello prompt.
+On Windows, the `security` smoke check uses a disposable DPAPI credential, a simulated TorBox account and scripted verification outcomes. It checks the lock and sign-in controls without media files or a Windows Hello prompt. Use `cleanup` in place of `security` to test automatic and confirmed deletion with a simulated account and no playback.
 
 ```powershell
 dotnet run --project Smoke -c Release -r win-x64 -- ..\security-results . security

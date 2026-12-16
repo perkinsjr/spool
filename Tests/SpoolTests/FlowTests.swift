@@ -13,6 +13,18 @@ final class MemoryKey: CredentialStore, @unchecked Sendable {
 private actor FixtureCloud: CloudService {
     private var items = [CloudItem]()
     private(set) var links = [RemoteFileID]()
+    private(set) var deletions = [CloudID]()
+    private var deletionError: BoxError?
+    private var lookupDelay: Duration = .zero
+    func configureDeletion(error: BoxError? = nil, lookupDelay: Duration = .zero) {
+        deletionError = error
+        self.lookupDelay = lookupDelay
+    }
+    func delete(_ id: CloudID, key: String) throws {
+        deletions.append(id)
+        if let deletionError { throw deletionError }
+        items.removeAll { $0.id == id }
+    }
     private var unauthorized = false
     func rejectCredentials(_ reject: Bool) { unauthorized = reject }
     func startDevice() throws -> DeviceGrant { throw SpoolError("No browser sign-in in this test.") }
@@ -30,7 +42,8 @@ private actor FixtureCloud: CloudService {
         return Array(items.filter { $0.id.kind == kind }.dropFirst(offset).prefix(limit))
     }
     func setItems(_ items: [CloudItem]) { self.items = items }
-    func item(_ id: CloudID, key: String) throws -> CloudItem {
+    func item(_ id: CloudID, key: String) async throws -> CloudItem {
+        if lookupDelay > .zero { try await Task.sleep(for: lookupDelay) }
         guard let item = items.first(where: { $0.id == id }) else { throw BoxError(code: "ITEM_NOT_FOUND", status: 404) }
         return item
     }
@@ -99,9 +112,165 @@ private actor TestReceiver: FileDownloading {
         await model.refreshCloud()
         try await waitFor { !model.refreshing }
     }
+    func prepareCleanup(_ files: [CloudFile]? = nil) async throws -> CloudItem {
+        await cloud.finish(.torrent, files: files ?? self.files)
+        try await model.connect("account-1", remember: false)
+        try await waitFor { !model.cloud.isEmpty && !model.refreshing }
+        model.autoDeleteFromTorBox = true
+        return try #require(model.cloud.first)
+    }
 }
 
 @MainActor @Suite struct FlowTests {
+    @Test func cleanupOptInAndConfirmationsBelongToTheAccount() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup()
+        let oldSession = model.generation
+        #expect(try model.store.load().autoDeleteUsers == [101])
+        model.disconnect()
+        try await model.connect("account-2", remember: false)
+        try await test.waitFor { !model.cloud.isEmpty }
+        #expect(!model.autoDeleteFromTorBox)
+        await model.deleteFromTorBox(item, session: oldSession)
+        #expect(await test.cloud.deletions.isEmpty)
+        model.disconnect()
+        try await model.connect("account-1", remember: false)
+        #expect(model.autoDeleteFromTorBox)
+        model.autoDeleteFromTorBox = false
+        #expect(try model.store.load().autoDeleteUsers?.isEmpty == true)
+    }
+
+    @Test func manualDeleteRemovesOnlyConfirmedItemAndTracking() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup()
+        model.autoDeleteFromTorBox = false
+        await test.cloud.finish(.web, files: [test.files[0]])
+        try await test.refresh()
+        model.saveFiles([test.files[0]], from: item)
+        try await test.waitFor { model.running.isEmpty }
+        let path = try #require(model.state.movies.first?.path)
+        for user: Int64 in [101, 202] {
+            model.state.pending.append(PendingSave(user: user, item: item.id, selection: Selection(), automatic: false, name: "Pack"))
+        }
+        await test.cloud.configureDeletion(error: BoxError(code: "FAILED", status: 503))
+        await model.deleteFromTorBox(item, session: model.generation)
+        #expect(model.alert?.contains("Couldn’t delete") == true)
+        #expect(model.cloud.count == 2 && model.pending.count == 1)
+        await test.cloud.configureDeletion()
+        await model.deleteFromTorBox(item, session: model.generation)
+        #expect(model.cloud.map(\.id.kind) == [.web])
+        #expect(try model.store.load().pending.map(\.user) == [202])
+        #expect(model.state.movies.count == 1)
+        #expect(try Data(contentsOf: path) == Data("fixture".utf8))
+    }
+
+    @Test func cleanupWaitsForTheWholePackAndSelectedSubtitles() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let subtitle = CloudFile(id: 2, name: "Test.srt", size: 7)
+        let item = try await test.prepareCleanup(test.files + [subtitle, CloudFile(id: 3, name: "Sample.mkv", size: 7)])
+        model.saveFiles([test.files[0]], from: item)
+        try await test.waitFor { model.running.isEmpty && model.deleting.isEmpty }
+        #expect(await test.cloud.deletions.isEmpty)
+        model.saveFiles([test.files[1], subtitle], from: item)
+        let job = try #require(model.transfers.first { $0.filename == subtitle.name })
+        model.pause(job.id)
+        try await test.waitFor { model.running.isEmpty }
+        #expect(model.state.movies.count == 2)
+        await model.deleteFromTorBox(item, session: model.generation)
+        #expect(model.alert?.contains("Finish or cancel") == true)
+        #expect(await test.cloud.deletions.isEmpty)
+        model.resume(job.id)
+        try await test.waitFor { model.cloud.isEmpty }
+        #expect(await test.cloud.deletions == [item.id])
+        #expect(FileManager.default.fileExists(atPath: test.folder.appendingPathComponent(subtitle.name).path))
+        #expect(model.state.movies.allSatisfy { $0.isReadable })
+    }
+
+    @Test func cancelledSiblingKeepsRemotePack() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup([test.files[0], CloudFile(id: 2, name: "Film.srt", size: 7)])
+        model.saveFiles(item.files, from: item)
+        model.cancel(try #require(model.transfers.last))
+        try await test.waitFor { model.running.isEmpty && model.deleting.isEmpty }
+        #expect(model.state.movies.count == 1)
+        #expect(await test.cloud.deletions.isEmpty)
+    }
+
+    @Test func earlierEpisodeMustStillBeComplete() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup()
+        model.saveFiles([test.files[0]], from: item)
+        try await test.waitFor { model.running.isEmpty && model.deleting.isEmpty }
+        try Data("short".utf8).write(to: #require(model.state.movies.first?.path))
+        model.saveFiles([test.files[1]], from: item)
+        try await test.waitFor { model.running.isEmpty && model.deleting.isEmpty }
+        #expect(await test.cloud.deletions.isEmpty)
+    }
+
+    @Test func incompleteTorBoxFileListCannotTriggerDeletion() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup()
+        await test.cloud.finish(.torrent, files: [test.files[0]])
+        model.saveFiles([test.files[0]], from: item)
+        try await test.waitFor { model.running.isEmpty && model.deleting.isEmpty }
+        #expect(model.state.movies.count == 1)
+        #expect(await test.cloud.deletions.isEmpty)
+    }
+
+    @Test func failureAndRetryKeepLocalAndRemoteErrorsSeparate() async throws {
+        let test = try TestLibrary(fail: true)
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup([test.files[0]])
+        model.saveFiles(item.files, from: item)
+        try await test.waitFor { model.transfers.first?.phase == .failed }
+        #expect(await test.cloud.deletions.isEmpty)
+        await test.cloud.configureDeletion(error: BoxError(code: "DENIED", status: 403))
+        model.resume(try #require(model.transfers.first?.id))
+        try await test.waitFor { model.running.isEmpty && model.deleting.isEmpty }
+        #expect(await test.cloud.deletions == [item.id])
+        #expect(model.transfers.isEmpty && model.state.movies.first?.isReadable == true)
+        #expect(model.cloud == [item] && model.notice?.contains("Saved locally") == true)
+    }
+
+    @Test func canOptOutWhileCheckingRemoteFiles() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup([test.files[0]])
+        await test.cloud.configureDeletion(lookupDelay: .milliseconds(100))
+        model.saveFiles(item.files, from: item)
+        try await test.waitFor { model.deleting.contains(item.id) }
+        model.autoDeleteFromTorBox = false
+        try await test.waitFor { model.deleting.isEmpty }
+        #expect(await test.cloud.deletions.isEmpty)
+    }
+
+    @Test func libraryWriteFailureKeepsRemoteCopy() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup([test.files[0]])
+        model.saveFiles(item.files, from: item)
+        try FileManager.default.removeItem(at: model.store.file)
+        try FileManager.default.createDirectory(at: model.store.file, withIntermediateDirectories: false)
+        try await test.waitFor { model.running.isEmpty && model.deleting.isEmpty }
+        #expect(model.alert?.contains("Couldn’t save") == true)
+        #expect(await test.cloud.deletions.isEmpty)
+    }
+
     @Test func terminalItemsStopAutomaticDownloads() async throws {
         let test = try TestLibrary()
         defer { test.clean() }

@@ -230,6 +230,18 @@ struct SettingsView: View {
                             Toggle("Save automatically", isOn: $model.state.saveAutomatically)
                                 .toggleStyle(.switch).labelsHidden().onChange(of: model.state.saveAutomatically) { _,_ in model.save() }
                         }
+                        Divider()
+                        HStack {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("Delete from TorBox after download").font(.headline)
+                                Text(model.profile == nil ? "Connect TorBox to set this for your account." :
+                                    "Once every main video is saved on this Mac, Spool permanently deletes the entire TorBox item, including extras and subtitles.")
+                                    .foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer()
+                            Toggle("Delete from TorBox after download", isOn: $model.autoDeleteFromTorBox)
+                                .toggleStyle(.switch).labelsHidden().disabled(model.profile == nil)
+                        }
                     }.plate()
                 }
                 VStack(alignment: .leading, spacing: 11) {
@@ -237,7 +249,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: 11) {
                         HStack(spacing: 9) {
                             BrandMark().frame(width: 22, height: 22)
-                            Text("Spool 1.3.0").font(.headline)
+                            Text("Spool 1.4.0").font(.headline)
                         }
                         Text("Search uses Cinemeta and Internet Archive. Opening a title looks up torrent sources on Torrentio using its public ID. TorBox handles cloud downloads. Local playback uses mpv.")
                         Text("Only download media you’re authorized to use. Spool keeps your watchlist, playback history, and queue on this Mac.")

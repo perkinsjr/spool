@@ -51,12 +51,14 @@ public sealed partial class Session
     public event Action<string>? Notification;
     public event Action<Transfer>? ProgressChanged;
 
-    public void Save(bool notify = true)
+    public bool Save(bool notify = true)
     {
-        if (Lock.Locked) return;
-        try { store.Save(Library); }
+        if (Lock.Locked) return false;
+        bool saved = false;
+        try { store.Save(Library); saved = true; }
         catch { Notification?.Invoke("Spool couldn’t save your library. Check your application data folder and disk space."); }
         if (notify && !closing) Changed?.Invoke();
+        return saved;
     }
     public void Bookmark(Film film)
     {
@@ -142,6 +144,7 @@ public sealed partial class Session
     private void ClearAccount()
     {
         generation++;
+        deleting.Clear();
         if (Account != null)
             foreach (var t in Jobs.Where(t => t.Origin != null && t.IsActive).ToArray()) PauseInternal(t);
         key = null;
@@ -184,6 +187,7 @@ public sealed partial class Session
     }
     private void Track(long user, CloudId id, Release release, Selection[] selections, bool automatic)
     {
+        if (deleting.Contains(id)) throw new UserError("This TorBox item is being removed. Try adding it again in a moment.");
         var codes = selections.Select(s => s.Episode?.Code).ToHashSet();
         Library.Pending.RemoveAll(p => p.User == user && p.Item == id && codes.Contains(p.Selection.Episode?.Code));
         Library.Pending.InsertRange(0,selections.Select(s => new Pending(user,id,
@@ -216,6 +220,7 @@ public sealed partial class Session
     {
         if (Refreshing || Account == null || key == null || closing) return;
         int current = generation;
+        int revision = cloudRevision;
         string token = key;
         Refreshing = true;
         if (older) pages++;
@@ -256,6 +261,8 @@ public sealed partial class Session
                 }
                 if (current != generation || closing) return;
             }
+            // Discard a list started before a successful deletion.
+            if (revision != cloudRevision) return;
             var ids = Tracked.Select(p => p.Item).ToHashSet();
             Items = fetched.Values.OrderByDescending(i => ids.Contains(i.Id)).ThenByDescending(i => i.Created).ThenByDescending(i => i.Id.Number).ToArray();
             CloudIssue = problem;
@@ -263,7 +270,7 @@ public sealed partial class Session
             var selections = Tracked.GroupBy(p => p.Item).ToDictionary(g => g.Key,g => g.Select(p => p.Selection).ToArray());
             foreach (var p in Tracked.Where(p => p.Automatic).ToArray())
             {
-                if (!fetched.TryGetValue(p.Item,out var item) || (!item.Ready && !item.Stopped)) continue;
+                if (deleting.Contains(p.Item) || !fetched.TryGetValue(p.Item,out var item) || (!item.Ready && !item.Stopped)) continue;
                 changed = true;
                 if (item.Match(p.Selection,selections[p.Item]) is {} file)
                 {
@@ -295,7 +302,8 @@ public sealed partial class Session
     }
     public void SaveFiles(CloudItem item, CloudFile[] files)
     {
-        if (!item.Ready || files.Length == 0 || Account == null || !Items.Any(i => i.Id == item.Id && i.Ready)) return;
+        if (!item.Ready || files.Length == 0 || Account == null || deleting.Contains(item.Id) ||
+            !Items.Any(i => i.Id == item.Id && i.Ready && i.Files.SequenceEqual(item.Files))) return;
         var records = Tracked.Where(p => p.Item == item.Id).ToArray();
         foreach (var file in files)
         {

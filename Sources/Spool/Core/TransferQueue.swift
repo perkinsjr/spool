@@ -35,15 +35,21 @@ extension AppModel {
     private func runTransfer(_ transfer: Transfer) async {
         let id = transfer.id
         let session = generation
-        defer {
-            running[id] = nil
-            if !state.transfers.contains(where: { $0.id == id }) {
-                progress[id] = nil
-                try? FileManager.default.removeItem(at: transfer.temporary)
-            }
-            save()
-            scheduleTransfers()
+        let completed = await copyToDisk(transfer, session: session)
+        running[id] = nil
+        if !state.transfers.contains(where: { $0.id == id }) {
+            progress[id] = nil
+            try? FileManager.default.removeItem(at: transfer.temporary)
         }
+        let persisted = save()
+        scheduleTransfers()
+        if completed, persisted, transfer.origin != nil {
+            await cleanUpTorBox(after: transfer, session: session)
+        }
+    }
+
+    private func copyToDisk(_ transfer: Transfer, session: UUID) async -> Bool {
+        let id = transfer.id
         do {
             let url: URL
             if let origin = transfer.origin, origin.user == profile?.id, let key {
@@ -58,6 +64,7 @@ extension AppModel {
                     self.progress[id] = value
                 }
             }
+            let job = state.transfers.first { $0.id == id }
             state.transfers.removeAll { $0.id == id }
             if path.lastPathComponent.isVideo {
                 let bytes = (try? path.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init) ?? transfer.expectedSize
@@ -66,16 +73,18 @@ extension AppModel {
                 state.movies.insert(movie, at: 0)
                 toast("Saved \(movie.title) to On My Mac")
             } else { toast("Saved \(path.lastPathComponent) to your download folder") }
+            return !Task.isCancelled && job?.phase == .downloading && job?.keepOnTorBox != true
         } catch {
-            guard let index = state.transfers.firstIndex(where: { $0.id == id }) else { return }
+            guard let index = state.transfers.firstIndex(where: { $0.id == id }) else { return false }
             if let error = error as? BoxError, error.status == 401, session == generation, !Task.isCancelled {
                 expireSession(error)
-                return
+                return false
             }
             if !Task.isCancelled {
                 state.transfers[index].phase = .failed
                 state.transfers[index].problem = HTTP.friendly(error)
             }
+            return false
         }
     }
 
@@ -95,6 +104,12 @@ extension AppModel {
     }
 
     func cancel(_ transfer: Transfer) {
+        if let origin = transfer.origin {
+            for index in state.transfers.indices where state.transfers[index].origin?.user == origin.user &&
+                state.transfers[index].origin?.item == origin.item {
+                state.transfers[index].keepOnTorBox = true
+            }
+        }
         state.transfers.removeAll { $0.id == transfer.id }
         if let task = running[transfer.id] { task.cancel() }
         else { try? FileManager.default.removeItem(at: transfer.temporary) }

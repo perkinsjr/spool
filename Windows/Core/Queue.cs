@@ -46,6 +46,7 @@ public sealed partial class Session
     {
         var ct = active.Cancellation.Token;
         int current = generation;
+        bool completed = false;
         try
         {
             await Task.Yield();
@@ -72,6 +73,7 @@ public sealed partial class Session
                 Notification?.Invoke($"Saved {movie.Name} to On This PC.");
             }
             else Notification?.Invoke($"Saved {Path.GetFileName(path)} to your download folder.");
+            completed = !ct.IsCancellationRequested && t.Phase == Phase.Saving && !t.KeepOnTorBox;
         }
         catch (Exception ex)
         {
@@ -96,8 +98,9 @@ public sealed partial class Session
                 try { t.Received = File.Exists(t.Partial) ? new FileInfo(t.Partial).Length : 0; }
                 catch { t.Received = 0; }
             }
-            Save();
+            bool persisted = Save();
             Pump();
+            if (completed && persisted && t.Origin != null) await CleanUpTorBox(t,current);
         }
     }
     private void DeletePartial(Transfer job)
@@ -127,6 +130,8 @@ public sealed partial class Session
     public void Cancel(Transfer job)
     {
         if (!Jobs.Contains(job)) return;
+        if (job.Origin is {} origin)
+            foreach (var sibling in Jobs.Where(t => t.Origin?.Item == origin.Item)) sibling.KeepOnTorBox = true;
         Library.Transfers.Remove(job);
         if (running.TryGetValue(job.Id,out var attempt)) attempt.Cancellation.Cancel();
         else DeletePartial(job);

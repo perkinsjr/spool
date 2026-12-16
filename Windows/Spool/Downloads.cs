@@ -52,10 +52,12 @@ internal sealed partial class MainWindow
             var files = item.Files.Where(f => f.Savable).ToArray();
             var tracking = session.Tracked.Where(p => p.Item == item.Id).ToArray();
             var actions = Row(8);
-            if (tracking.Length > 0)
+            bool deleting = session.Deleting(item.Id);
+            if (deleting) actions.Children.Add(Busy().Centered());
+            if (!deleting && tracking.Length > 0)
                 actions.Children.Add(Tool("close","Stop tracking this item",() => Ask("Stop tracking?",
                     "This stops the automatic save on this PC. The download stays on TorBox.","Stop tracking",() => session.StopTracking(item.Id))));
-            if (item.Ready && files.Length > 0)
+            if (!deleting && item.Ready && files.Length > 0)
             {
                 if (files.Length == 1 && session.Saved(item,files[0]) is { } movie)
                     actions.Children.Add(Btn("Play",() => Play(movie),"play"));
@@ -64,6 +66,7 @@ internal sealed partial class MainWindow
                     actions.Children.Add(Btn("Save to PC",() => { session.SaveFiles(item,files); ShowTransfers(); },"download","primary"));
                 else actions.Children.Add(Btn("Choose files",() => SelectFiles(item),"folder","primary"));
             }
+            if (!deleting) actions.Children.Add(Tool("trash","Delete from TorBox",() => ConfirmTorBoxDelete(item),color:Soft));
             string status = item.Ready && files.Length == 0 ? "No supported media" : item.Status;
             var meta = Format.Join(item.Id.Kind == CloudKind.Torrent ? "Torrent" : "Web download",
                 item.Size > 0 ? Format.Bytes(item.Size) : null, item.Ready ? files.Length + (files.Length == 1 ? " file" : " files") :
@@ -84,6 +87,19 @@ internal sealed partial class MainWindow
         }
         return list;
     }
+    private void ConfirmTorBoxDelete(CloudItem item)
+    {
+        if (session.Account is not {} account) return;
+        if (session.HasTransfers(item.Id))
+        {
+            Toast("Finish or cancel this item’s transfers in Downloads → To PC before deleting it from TorBox.");
+            return;
+        }
+        Ask("Delete from TorBox?",
+            $"This permanently removes “{item.Name}” and all its files from TorBox. Any pending save will stop. Files on this PC stay in place.",
+            "Delete from TorBox",() => _ = session.DeleteFromTorBox(item,account));
+    }
+
     private void SelectFiles(CloudItem item)
     {
         var options = item.Files.Where(f => f.Savable).OrderByDescending(f => f.Playable).ThenBy(f => f.Name,StringComparer.OrdinalIgnoreCase).ToArray();
@@ -137,8 +153,11 @@ internal sealed partial class MainWindow
             RefreshFiles();
         },style:"ghost",tint:Accent);
         var clear = Btn("Clear",() => { chosen.Clear(); RefreshFiles(); },style:"ghost",tint:Soft);
-        Modal("Choose files",Stack(12,Txt(item.Name,13,Soft,Medium,true,2),filter,Row(6,all,clear),files,
-            Columns("*,Auto",10,count,save).MarginOf(0,8,0,0)),650,filter);
+        var content = Stack(12,Txt(item.Name,13,Soft,Medium,true,2),filter,Row(6,all,clear),files);
+        if (session.AutoDeleteFromTorBox)
+            content.Children.Add(Copy("Auto-delete is on. Once every main video is saved, TorBox will remove this entire item, including unselected extras and subtitles.",Dim));
+        content.Children.Add(Columns("*,Auto",10,count,save).MarginOf(0,8,0,0));
+        Modal("Choose files",content,650,filter);
     }
     private Control Transfers()
     {
