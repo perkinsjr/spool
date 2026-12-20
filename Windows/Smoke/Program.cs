@@ -25,7 +25,7 @@ internal static class Smoke
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Length < 2) { Console.WriteLine("Usage: Spool.Smoke outputFolder samplesFolder [ui|play|cloud|series|security|cleanup|all]"); return 2; }
+        if (args.Length < 2) { Console.WriteLine("Usage: Spool.Smoke outputFolder samplesFolder [ui|play|cloud|series|security|cleanup|library|discovery|all]"); return 2; }
         root = Path.GetFullPath(args[0]); samples=Path.GetFullPath(args[1]);
         mode = args.Length > 2 ? args[2] : "all";
         foreground=args.Contains("--foreground");
@@ -44,7 +44,7 @@ internal static class Smoke
         }
         App.WindowFactory = () =>
         {
-            var network=new Network(mode is "cloud" or "security" or "cleanup" ? fixture : null);
+            var network=new Network(mode == "library" ? new Listings() : mode == "discovery" ? discovery : mode is "cloud" or "security" or "cleanup" ? fixture : null);
             window = new MainWindow(network,temp,[],silent:true,verify:verify) { ShowActivated=false, ShowInTaskbar=false };
             if (!foreground)
             {
@@ -103,8 +103,9 @@ internal static class Smoke
                 await Task.Delay(950);
                 await Capture("discover");
                 await Click("Add to Watchlist");
+                var saved = Field<Session>(window,"session")!.Library.Watchlist.Single();
                 await Click("Watchlist");
-                await Wait(() => Has("Dune: Part Two"),"saved title");
+                await Wait(() => Has(saved.Name),"saved featured title");
                 await Click("Movies");
                 await Task.Delay(350);
                 await Capture("movies");
@@ -141,6 +142,8 @@ internal static class Smoke
             }
             if (mode == "cloud") await Cloud();
             if (mode == "cleanup") await Cleanup();
+            if (mode == "library") await LibraryControls();
+            if (mode == "discovery") await DiscoveryControls();
             if (mode == "security") await Security();
             if (mode == "series") await SeriesAndDirect();
             if (mode is "all" or "play")
@@ -162,12 +165,180 @@ internal static class Smoke
         }
         finally { window.Close(); }
     }
+    private static readonly DiscoveryFixture discovery = new();
+    private sealed class DiscoveryFixture : HttpMessageHandler
+    {
+        public bool Offline, MissingEpisode;
+        public string? Source;
+        public int Calls;
+        private readonly DateTimeOffset now=DateTimeOffset.Now;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
+        {
+            var path=request.RequestUri!.AbsolutePath;
+            if (path.StartsWith("/stream/"))
+            {
+                Source=path;
+                return Task.FromResult(MockTorBox.Json(new { streams=Array.Empty<object>() }));
+            }
+            var videos = new[]
+            {
+                new { season=1,episode=1,name="Pilot",released=now.AddYears(-1) },
+                new { season=3,episode=3,name="Last week",released=now.AddDays(-7) },
+                new { season=3,episode=4,name="New episode",released=now.AddMinutes(-15) },
+                new { season=3,episode=5,name="Upcoming",released=now.AddMinutes(30) }
+            };
+            if (path.StartsWith("/meta/"))
+                return Task.FromResult(MockTorBox.Json(new { meta=new { id="tt345",name="Returning show",videos=MissingEpisode ? videos[..1] : videos } }));
+            if (!path.StartsWith("/catalog/")) return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+            Interlocked.Increment(ref Calls);
+            if (Offline) return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+            object[] films;
+            if (path.Contains("genre=1995"))
+                films = [new { id="tt612",name="Classic drama",genres=new[]{"Drama"},released="1995-05-01" },
+                         new { id="tt613",name="Classic comedy",genres=new[]{"Comedy"},released="1995-04-21" }];
+            else if (path.Contains("/series/year/"))
+                films = [new { id="tt211",name="New series",released=now.ToString("yyyy-MM-dd") }];
+            else if (path.Contains("/series/top"))
+                films = [new { id="tt345",name="Returning show",videos,description="Featured TV show." }];
+            else if (path.Contains("/movie/year/"))
+                films = [new { id="tt221",name="New movie",released=now.ToString("yyyy-MM-dd") },
+                         new { id="tt222",name="Next week",released=now.AddDays(7).ToString("yyyy-MM-dd") }];
+            else films = [new { id="tt223",name="Trending movie",description="Featured movie." }];
+            return Task.FromResult(MockTorBox.Json(new { metas=films,hasMore=false }));
+        }
+    }
+
+    private static async Task DiscoveryControls()
+    {
+        window.Width=880; window.Height=600;
+        await Wait(() => Has("New movie") && Has("New series") && Has("S03E04") && !Has("Next week") &&
+            !Has("S03E05") && Has("Updated just now"),"Discover releases, episode and update time");
+        await Capture("discover");
+        await Click("Next feature");
+        await Wait(() => Has("Featured TV show."),"live Spotlight navigation");
+        await Click("Movies");
+        await Click("New releases");
+        await Wait(() => Has("New movie") && !Has("Trending movie") && Has("Last 90 days"),"distinct year feed");
+        await Click("All titles");
+        Find<ComboBox>("Release year")!.SelectedItem="1995";
+        await Wait(() => Has("Classic drama") && Has("Classic comedy"),"release year");
+        Find<ComboBox>("Genre")!.SelectedItem="Drama";
+        await Wait(() => Has("Classic drama") && !Has("Classic comedy"),"combine year and genre");
+        Find<ComboBox>("Sort by")!.SelectedItem="Release date · Newest";
+        await Capture("year-genre");
+        int before=discovery.Calls;
+        discovery.Offline=true;
+        await Click("Refresh catalog");
+        await Wait(() => discovery.Calls>before && Has("Refresh failed") && Has("Classic drama"),"failed refresh preserves results");
+        discovery.Offline=false;
+        await Click("Refresh catalog");
+        await Wait(() => Has("Updated just now") && Has("Classic drama"),"manual refresh of active filters");
+        await Click("TV Shows");
+        await Click("Recently aired");
+        await Wait(() => Has("S03E04") && !Has("S03E03") && !Has("S03E05") && Has("Last 30 days"),"latest per show");
+        Find<ComboBox>("Episode view")!.SelectedItem="All episodes";
+        await Wait(() => Has("S03E03") && Has("S03E04") && !Has("S03E05"),"all recently aired episodes, no future episodes");
+        await Capture("aired");
+        var selected=Controls<Button>().Select(AutomationProperties.GetName).First(n => n?.StartsWith("Returning show · S03E04")==true)!;
+        await Click(selected);
+        await Wait(() => (Find<ComboBox>("Episode")?.SelectedItem as Episode)?.Code=="S03E04" &&
+            discovery.Source=="/stream/series/tt345:3:4.json","direct episode download lookup");
+        await Capture("episode");
+        await Click("Back  (Alt+Left)");
+        await Wait(() => Has("Last 30 days"),"Back preserves tab");
+        discovery.MissingEpisode=true;
+        discovery.Source=null;
+        await Click(selected);
+        await Wait(() => Find<NumericUpDown>("Season")?.Value==3 && Find<NumericUpDown>("Episode")?.Value==4 &&
+            discovery.Source=="/stream/series/tt345:3:4.json","keep selected episode when detail listing lags");
+    }
+
+    private sealed class Listings : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
+        {
+            var path=request.RequestUri!.AbsolutePath;
+            if (!path.StartsWith("/catalog/")) return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+            var films=Enumerable.Range(1,51).Select(n => new { id="tt"+n, name="Film "+n, releaseInfo="2025",
+                released=new DateOnly(2025,1,1).AddDays(n).ToString("O"), imdbRating="8" }).ToArray();
+            return Task.FromResult(MockTorBox.Json(new { metas=path.Contains("skip=50") ? films[49..] : films[..50] }));
+        }
+    }
+
+    private static async Task LibraryControls()
+    {
+        var session=Field<Session>(window,"session")!;
+        var library=session.Library;
+        var early=Path.Combine(temp,"First (2017).mp4");
+        var late=Path.Combine(temp,"Second (2025).mp4");
+        File.WriteAllText(early,"first");
+        File.WriteAllText(late,"second");
+        var latest=library.Import(late);
+        library.Import(early);
+        library.AddToQueue(latest);
+        library.Watchlist.AddRange(Film.OpenFilms);
+        session.Save();
+        window.Width=880; window.Height=600;
+        await Click("Movies");
+        await Wait(() => Find<Button>("Load more") != null,"50-item page still has more results");
+        Find<ComboBox>("Sort by")!.SelectedItem="Release date · Newest";
+        await Click("Load more");
+        await Wait(() => Find<Button>("Film 51") != null && Controls<Button>().Count(b =>
+            AutomationProperties.GetName(b)?.StartsWith("Film ") == true)==51,"merge and deduplicate the next page");
+        await Wait(() => Controls<Button>().First(b => AutomationProperties.GetName(b)?.StartsWith("Film ") == true)
+            == Find<Button>("Film 51"),"new release first");
+        await Capture("movies-sorted");
+        await Click("On This PC");
+        Find<ComboBox>("Sort by")!.SelectedItem="Release date · Newest";
+        await Wait(() => library.OrderFor(SortSection.Library)==MediaSort.Newest,"change library order");
+        await Capture("local-sorted");
+        await Click("Video options");
+        await Click("Remove from library");
+        await Wait(() => Has(late) && Find<Button>("Move to Recycle Bin") != null,"confirm exact file");
+        await Capture("local-remove");
+        await Click("Cancel");
+        await Wait(() => library.PlayQueue.Contains(latest.Id) && library.Movies.Count==2,"cancel keeps file and queue");
+        await Click("Video options");
+        await Click("Remove from library");
+        await Click("Remove only");
+        await Wait(() => library.PlayQueue.Count==0 && library.Movies.Count==1 && File.Exists(late),"keep file and clear queue");
+        await Click("Watchlist");
+        Find<ComboBox>("Sort by")!.SelectedItem="Title Z–A";
+        await Click("Movies");
+        await Wait(() => Find<ComboBox>("Sort by")!.SelectedItem as string == "Release date · Newest","independent sort choices");
+        await Click("Watchlist");
+        var filter=Find<TextBox>("Filter watchlist")!;
+        filter.Text="sInTel";
+        await Wait(() => Has("Sintel") && !Has("Big Buck Bunny"),"filter saved titles");
+        await Click("Clear filter");
+        await Wait(() => Has("Sintel") && Has("Big Buck Bunny"),"clear watchlist filter");
+
+        var series=new Film("tt321",Kind.Series,"The Office Party");
+        foreach (int n in new[] {2,1})
+        {
+            var path=Path.Combine(temp,$"sample-{n}.mkv");
+            File.WriteAllText(path,"fixture");
+            library.Import(path,new Selection(series,new Episode(1,n,n == 2 ? "Lunch break" : "First day")));
+        }
+        session.Save();
+        await Click("On This PC");
+        Find<TextBox>("Find a video")!.Text="lunch";
+        await Wait(() => Find<Button>("Browse " + series.Name) != null && !Has("First (2017)"),"find show by episode title");
+        await Click("Browse " + series.Name);
+        await Wait(() => Has("Lunch break") && Has("First day"),"show the complete season after filtering");
+        await Click("Queue season");
+        await Wait(() => library.PlayQueue.Count == 2 && Player == null,"queue a season without playback");
+        await Click("Clear queue");
+        await Wait(() => library.PlayQueue.Count == 0,"clear the season queue");
+        Find<TextBox>("Search movies and TV shows")!.Text="Lunch break";
+        await Wait(() => Has("Lunch break") && Has("S01E02") && !Has("First day") && Player == null,"search episode titles without playing");
+    }
+
     private static async Task SeriesAndDirect()
     {
         var session=Field<Session>(window,"session")!;
-        await Click("Next feature");
-        await Wait(() => Has("Severance"),"featured TV series");
-        await Click("Find downloads");
+        Find<TextBox>("Search movies and TV shows")!.Text="Severance";
+        await Click("Severance");
         await Wait(() => Find<ComboBox>("Season")?.ItemCount >= 2,"season picker");
         Find<ComboBox>("Season")!.SelectedIndex=1;
         await Wait(() => (Find<ComboBox>("Episode")?.SelectedItem as Episode)?.Season == 2,"switch seasons");
@@ -192,7 +363,7 @@ internal static class Smoke
         await Wait(() => Has("trailer"),"video listed without autoplay");
         await Click("Video options");
         await Click("Remove from library");
-        await Click("Remove");
+        await Click("Remove only");
         await Wait(() => session.Library.Movies.Count == 0 && File.Exists(file),"removal leaves the video on disk");
     }
 

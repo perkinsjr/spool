@@ -4,30 +4,45 @@
   <Application.Styles>
     <FluentTheme>
       <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Dark" Accent="#FF6A35" />
+        <ColorPaletteResources x:Key="Dark" Accent="#FF7040" />
       </FluentTheme.Palettes>
     </FluentTheme>
     <Style Selector="Button">
       <Setter Property="Cursor" Value="Hand"/>
       <Setter Property="BorderThickness" Value="0"/>
-      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="CornerRadius" Value="10"/>
       <Setter Property="Padding" Value="14,9"/>
       <Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="Background" Value="#29292F"/>
+      <Setter Property="Background" Value="#262831"/>
       <Setter Property="Foreground" Value="#F3F3F5"/>
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
     <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#39393F"/>
+      <Setter Property="Background" Value="#383B45"/>
       <Setter Property="Foreground" Value="#FFFFFF"/>
     </Style>
     <Style Selector="Button.ghost">
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Padding" Value="8,7"/>
     </Style>
+    <Style Selector="Button.glass">
+      <Setter Property="Background" Value="#870F1015"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="BorderBrush" Value="#42FFFFFF"/>
+      <Setter Property="Padding" Value="15,8"/>
+    </Style>
+    <Style Selector="Button.glass:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#D536373F"/>
+    </Style>
+    <Style Selector="Button.selected">
+      <Setter Property="Background" Value="#F7F7FA"/>
+    </Style>
+    <Style Selector="Button.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#E2E3EB"/>
+    </Style>
     <Style Selector="Button.primary">
-      <Setter Property="Background" Value="#FF6A35"/>
+      <Setter Property="Background" Value="#FF7040"/>
       <Setter Property="Foreground" Value="#140B08"/>
     </Style>
     <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
@@ -48,30 +63,36 @@
       <Setter Property="Opacity" Value="0.83"/>
     </Style>
     <Style Selector="Button.chosen">
-      <Setter Property="Background" Value="#38231F"/>
+      <Setter Property="Background" Value="#2C211F"/>
       <Setter Property="Foreground" Value="#FF824D"/>
     </Style>
     <Style Selector="Button.chosen:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-      <Setter Property="Background" Value="#482B24"/>
+      <Setter Property="Background" Value="#402C26"/>
     </Style>
     <Style Selector="TextBox">
-      <Setter Property="CornerRadius" Value="9"/>
-      <Setter Property="Background" Value="#1B1B20"/>
-      <Setter Property="BorderBrush" Value="#2F2F35"/>
+      <Setter Property="CornerRadius" Value="11"/>
+      <Setter Property="Background" Value="#181A20"/>
+      <Setter Property="BorderBrush" Value="#30323A"/>
       <Setter Property="Padding" Value="12,9"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
       <Setter Property="CaretBrush" Value="#FF7946"/>
       <Setter Property="SelectionBrush" Value="#A94620"/>
     </Style>
+    <Style Selector="TextBox.search">
+      <Setter Property="Background" Value="#A515161C"/>
+      <Setter Property="BorderBrush" Value="#30FFFFFF"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="12"/>
+    </Style>
     <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
-      <Setter Property="Background" Value="#1D1D22"/>
-      <Setter Property="BorderBrush" Value="#FF6A35"/>
+      <Setter Property="Background" Value="#181A20"/>
+      <Setter Property="BorderBrush" Value="#FF7040"/>
       <Setter Property="BorderThickness" Value="1"/>
     </Style>
     <Style Selector="ComboBox">
       <Setter Property="CornerRadius" Value="8"/>
-      <Setter Property="Background" Value="#222227"/>
-      <Setter Property="BorderBrush" Value="#343439"/>
+      <Setter Property="Background" Value="#1C1E25"/>
+      <Setter Property="BorderBrush" Value="#30323B"/>
       <Setter Property="Padding" Value="12,8"/>
     </Style>
     <Style Selector="ToolTip">

@@ -19,6 +19,24 @@ Already have files on TorBox? Go straight to **Downloads → TorBox**. Use **Sav
 
 To try the app without signing in, search for **Big Buck Bunny**, open the 2008 movie, and click **Download** on the **W3C** source. Choose **Save directly to Mac** for the 249 MB MP4. You can also open an existing video with **⌘O**, drag it into the window, or choose Spool from Finder’s **Open With** menu.
 
+## Find new releases and episodes
+
+**Discover** features popular movies and TV shows in Spotlight. The arrows cycle through the current picks. Spool has a small built-in selection for times when the catalogs are unavailable.
+
+- Open **Movies → New releases** or **TV Shows → New releases** for premieres in the last 90 days, newest first. Spool combines Cinemeta’s year and popular listings, removes duplicates and leaves out titles without a known release day.
+- Open **TV Shows → Recently aired** for the last 30 days of episodes from shows in those listings. **Latest per show** gives each series one card. Choose **All episodes** to see the rest. Select a card to open the exact season and episode.
+- Under **All titles**, combine **All years** with a genre and a sort order. A show’s year is the year the series premiered. **Load more** expands the results. Search by name if a title hasn’t appeared in the loaded pages.
+
+Spool checks the catalog on launch, when you restore the window and every four hours. Click the refresh arrow next to **Updated** to check again. Hover to see the time of the last successful check. If a refresh fails, Spool keeps the previous results and retries automatically. The time reflects the last successful fetch from Cinemeta, which may cache listings. A listing doesn’t guarantee a download is available.
+
+## Sort and remove videos
+
+Use the sort menu beside the year picker in **Movies** or **TV Shows**. Choose newest or oldest release, **Title A–Z**, **Title Z–A**, or **Highest rated**. **Popular** restores the catalog order. Each choice applies to all loaded titles, including any you add with **Load more**.
+
+Search results, **Watchlist**, and **On My Mac** each remember their own order. Spool uses the premiere date for shows, falls back to the year when needed, and puts unknown dates last. Local sorting keeps episodes in season order.
+
+To remove one movie or episode, open its **… → Remove from library** menu and check the file path. Choose **Remove Only** to keep the file on your Mac or **Move to Trash** to remove the file too. Both choices clear that video’s playback progress and queue entry. Separate subtitle files and TorBox downloads stay in place. If Spool can’t verify the video, only library removal is available.
+
 ## Play a season on this Mac
 
 Open **On My Mac**, select a show, then choose a season. **Play Season 18**, for example, replaces the current queue and plays the saved episodes in order, starting with the first. Click a single episode to play or resume just that video. To start partway through a season, open the episode’s **…** menu and choose **Play from here**.
@@ -60,7 +78,7 @@ The **Spool download on GitHub** uses session-only sign-in for new connections. 
 
 - **Add link** accepts a magnet, a BitTorrent info hash, an HTTPS torrent URL, a local `.torrent` file, or a direct HTTP or HTTPS file link. TorBox handles torrent transfers and web downloads. Spool can also save supported public W3C and Internet Archive video links directly.
 - Search uses Cinemeta and Internet Archive. Opening a catalog title queries Torrentio with its public title and episode IDs. Posters load from MetaHub or Internet Archive. When connected, Spool sends torrent hashes to TorBox for cache checks. Third-party availability, file quality, and TorBox plan and host limits vary. Only download media you have permission to use.
-- Change the default folder, `~/Movies/Spool`, in **Settings**. This changes the location for future transfers. **Open folder** shows completed files. Removing a video from the library leaves its original file in place.
+- Change the default folder, `~/Movies/Spool`, in **Settings**. This changes the location for future transfers. **Open folder** shows completed files.
 - Spool runs two local transfers at a time. Keep it running to process the queue. Interrupted transfers resume on launch when the account is available and the server supports byte ranges. Paused transfers wait for you to press **Resume**. Cancel removes only the partial copy on your Mac.
 - Your watchlist, file paths, queue, and playback positions are saved in `~/Library/Application Support/Spool/Library.json`. TorBox jobs keep IDs. The app requests temporary links over HTTPS, checks the destination on every redirect, and keeps signed links out of its library and logs.
 
@@ -119,10 +137,11 @@ To test the real Keychain APIs with a development profile, run the following che
 SPOOL_PROVISIONING_PROFILE="/path/to/Spool.provisionprofile" ./Scripts/check-keychain.sh
 ```
 
-Run the offline tests, then optionally include live public providers and an unapproved TorBox device sign-in.
+Run the offline tests first. The catalog check queries public listings and episode metadata only. The full live check also uses other providers and starts an unapproved TorBox device sign-in.
 
 ```sh
 swift test --disable-keychain
+SPOOL_CATALOG_LIVE=1 swift test --disable-keychain --filter liveDiscovery
 SPOOL_LIVE=1 swift test --disable-keychain
 ```
 

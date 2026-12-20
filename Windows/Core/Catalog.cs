@@ -11,22 +11,60 @@ public sealed class Catalog(Network network)
     private static bool ArchiveId(string id) => Regex.IsMatch(id, @"\A[A-Za-z0-9][A-Za-z0-9_.-]*\z");
 
     public async Task<Film[]> Browse(Kind kind, string query = "", string genre = "", int skip = 0, CancellationToken ct = default)
+        => (await GetPage(new(kind,query,genre),skip,ct).ConfigureAwait(false)).Films;
+
+    public async Task<CatalogPage> GetPage(CatalogFeed feed, int skip, CancellationToken ct)
     {
-        query = query.Trim();
+        var kind = feed.Kind;
+        var query = feed.Query.Trim();
         if (query.Length > 0 && !Source.IsSearch(query)) throw new UserError("Use Add link for a download address or torrent.");
-        if (kind == Kind.Archive) return await ArchiveSearch(query,skip,ct).ConfigureAwait(false);
+        if (kind == Kind.Archive)
+        {
+            var archive = await ArchiveSearch(query,skip,ct).ConfigureAwait(false);
+            return new(archive,[],archive.Length,archive.Length == 30);
+        }
         var args = new List<string>();
         if (query != "") args.Add("search=" + Uri.EscapeDataString(query));
-        if (genre != "") args.Add("genre=" + Uri.EscapeDataString(genre));
+        if (feed.Year is {} year) args.Add("genre=" + year);
+        else if (feed.Genre != "") args.Add("genre=" + Uri.EscapeDataString(feed.Genre));
         if (skip > 0) args.Add("skip=" + skip);
         var suffix = args.Count == 0 ? "" : "/" + string.Join('&', args);
-        var root = await network.Json($"{Base}/catalog/{Category(kind)}/top{suffix}.json", ct).ConfigureAwait(false);
-        if (root.Field("metas").ValueKind != JsonValueKind.Array) throw new UserError("The catalog didn’t return any listings.");
-        var result = root.Field("metas").Array().Select(x => ParseFilm(x,kind)).OfType<Film>().ToList();
+        var endpoint = feed.Year == null ? "top" : "year";
+        var root = await network.Json($"{Base}/catalog/{Category(kind)}/{endpoint}{suffix}.json", ct).ConfigureAwait(false);
+        var rows = root.Field("metas");
+        if (rows.ValueKind != JsonValueKind.Array) throw new UserError("The catalog didn’t return any listings.");
+        var result = new List<Film>();
+        var episodes = new List<AiredEpisode>();
+        var ids = new HashSet<string>();
+        foreach (var row in rows.Array())
+        {
+            if (ParseFilm(row,kind) is not {} film) continue;
+            var videos = row.Field("videos").Array();
+            if (kind == Kind.Series && film.Released == null)
+            {
+                var first = videos.FirstOrDefault(v => ParseEpisode(v) is {Season:1,Number:1});
+                film = film with { Released = Film.ReleaseDay(first.Text("released",first.Text("firstAired"))) };
+            }
+            if (!feed.Matches(film) || !ids.Add(film.Id)) continue;
+            result.Add(film);
+            if (kind == Kind.Series && query == "" && feed.Genre == "")
+                foreach (var video in videos)
+                    if (ParseEpisode(video) is {} episode &&
+                        AiredEpisode.Timestamp(video.Text("released",video.Text("firstAired"))) is {} date)
+                        episodes.Add(new(film,episode,date));
+        }
         if (query.Length > 0 && skip == 0 && kind == Kind.Movie)
             foreach (var film in Film.OpenFilms.Where(f => f.Name.Contains(query, StringComparison.OrdinalIgnoreCase)))
                 if (result.All(f => f.Id != film.Id)) result.Insert(0,film);
-        return result.DistinctBy(f => f.Id).ToArray();
+        return new(result.ToArray(),episodes.ToArray(),rows.GetArrayLength(),root.Flag("hasMore") ?? rows.GetArrayLength() >= 25);
+    }
+
+    private static Episode? ParseEpisode(JsonElement video)
+    {
+        var season = video.Number("season");
+        var number = video.Number("episode") ?? video.Number("number");
+        return season is >= 0 and < 1000 && number is >= 0 and < 10000
+            ? new((int)season,(int)number,video.Text("name",video.Text("title"))) : null;
     }
 
     private static Film? ParseFilm(JsonElement raw, Kind kind)
@@ -35,7 +73,7 @@ public sealed class Catalog(Network network)
         if (!ValidId(id) || raw.Text("name") == "") return null;
         return new(id,kind,raw.Text("name"),raw.Text("releaseInfo",raw.Text("year")),raw.Text("imdbRating"),
             raw.Strings("genres") is { Length: > 0 } genres ? genres : raw.Strings("genre"),
-            raw.Text("runtime"),raw.Text("description"));
+            raw.Text("runtime"),raw.Text("description"),Film.ReleaseDay(raw.Text("released")));
     }
 
     public async Task<Details> Details(Film film, CancellationToken ct)
@@ -46,14 +84,7 @@ public sealed class Catalog(Network network)
         var raw = root.Field("meta");
         var detail = ParseFilm(raw,film.Kind);
         if (detail == null || detail.Id != film.Id) throw new UserError("The catalog couldn’t find this title.");
-        var episodes = new List<Episode>();
-        foreach (var video in raw.Field("videos").Array())
-        {
-            var season = video.Number("season");
-            var number = video.Number("episode") ?? video.Number("number");
-            if (season is >= 0 and < 1000 && number is >= 0 and < 10000)
-                episodes.Add(new((int)season,(int)number,video.Text("name",video.Text("title"))));
-        }
+        var episodes = raw.Field("videos").Array().Select(ParseEpisode).OfType<Episode>();
         return new(detail, episodes.DistinctBy(e => e.Code).OrderBy(e => e.Season == 0).ThenBy(e => e.Season)
             .ThenBy(e => e.Number).ToArray(),raw.Strings("cast"),raw.Strings("director"));
     }
@@ -98,11 +129,12 @@ public sealed class Catalog(Network network)
         string words = Regex.Replace(term,@"[^\p{L}\p{Nd}]+"," ").Trim();
         string q = "mediatype:movies AND (collection:feature_films OR collection:classic_tv OR collection:animationandcartoons OR collection:opensource_movies) AND NOT access-restricted-item:true";
         if (words != "") q += $" AND title:(\"{words}\")";
-        var root = await network.Json($"https://archive.org/advancedsearch.php?q={Uri.EscapeDataString(q)}&fl%5B%5D=identifier,title,year&sort%5B%5D=downloads%20desc&rows=30&page={1+skip/30}&output=json",ct).ConfigureAwait(false);
+        var root = await network.Json($"https://archive.org/advancedsearch.php?q={Uri.EscapeDataString(q)}&fl%5B%5D=identifier,title,year,date&sort%5B%5D=downloads%20desc&rows=30&page={1+skip/30}&output=json",ct).ConfigureAwait(false);
         var docs = root.Field("response").Field("docs");
         if (docs.ValueKind != JsonValueKind.Array) throw new UserError("Internet Archive couldn’t return results.");
         return docs.Array().Where(d => ArchiveId(d.Text("identifier")) && d.Text("title") != "")
-            .Select(d => new Film(d.Text("identifier"),Kind.Archive,d.Text("title"),d.Text("year"))).ToArray();
+            .Select(d => new Film(d.Text("identifier"),Kind.Archive,d.Text("title"),d.Text("year"),
+                Released:Film.ReleaseDay(d.Text("date")))).ToArray();
     }
 
     private async Task<Release[]> ArchiveReleases(Film film, CancellationToken ct)

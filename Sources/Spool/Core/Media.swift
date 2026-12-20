@@ -21,6 +21,19 @@ struct Title: Identifiable, Hashable, Codable, Sendable {
     var genres: [String] = []
     var runtime = ""
     var overview = ""
+    var released: Date?
+
+    // Catalog dates are calendar days. Keep midnight UTC on the same day in every time zone.
+    static func releaseDay(_ value: String) -> Date? {
+        let iso = Date.ISO8601FormatStyle().year().month().day()
+        let day = String(value.prefix(10))
+        guard let date = try? Date(day, strategy: iso), date.formatted(iso) == day else { return nil }
+        return date
+    }
+
+    var releaseLabel: String {
+        released?.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, timeZone: .gmt)) ?? year
+    }
 
     var poster: URL? {
         if kind == .archive {

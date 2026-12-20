@@ -122,6 +122,103 @@ private actor TestReceiver: FileDownloading {
 }
 
 @MainActor @Suite struct FlowTests {
+    @Test func sortOrdersPersistIndependentlyAndLeaveWatchlistIntact() throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        #expect(model.sortOrder(for: .library) == .recent)
+        #expect(model.sortOrder(for: .search) == .relevance)
+        model.state.watchlist = Title.spotlight
+        model.setSortOrder(.title, for: .watchlist)
+        model.setSortOrder(.newest, for: .movies)
+        model.setSortOrder(.size, for: .movies)
+        model.setSortOrder(.reverseTitle, for: .library)
+        let reopened = AppModel(credentials: MemoryKey(), store: model.store)
+        #expect(reopened.sortOrder(for: .movies) == .newest)
+        #expect(reopened.sortOrder(for: .shows) == .popular)
+        #expect(reopened.sortOrder(for: .watchlist) == .title)
+        #expect(reopened.sortOrder(for: .library) == .reverseTitle)
+        #expect(reopened.state.watchlist == Title.spotlight)
+    }
+
+    @Test func trashRemovesOnlyTheConfirmedEpisodeAndItsQueueEntry() async throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let item = try await test.prepareCleanup(test.files)
+        model.autoDeleteFromTorBox = false
+        model.saveFiles(item.files, from: item)
+        try await test.waitFor { model.running.isEmpty && model.state.movies.count == 2 }
+        let first = model.state.movies[0], second = model.state.movies[1]
+        let subtitle = first.path.deletingPathExtension().appendingPathExtension("srt")
+        try Data("subtitle".utf8).write(to: subtitle)
+        model.addToQueue(first)
+        model.addToQueue(second)
+        model.remember(first.id, position: 14, duration: 50, finished: false)
+        let target = try #require(LocalVideoFile(first))
+        let bin = test.folder.appendingPathComponent("in-trash")
+        model.removeMovie(first, trash: target) { try FileManager.default.moveItem(at: $0, to: bin) }
+        let saved = try model.store.load()
+        #expect(saved.movies == [second] && saved.playQueue == [second.id])
+        #expect(!first.isReadable && second.isReadable)
+        #expect(try Data(contentsOf: subtitle) == Data("subtitle".utf8))
+        #expect(try Data(contentsOf: bin) == Data("fixture".utf8))
+        #expect(await test.cloud.deletions.isEmpty)
+        #expect(model.cloud == [item])
+        model.removeMovie(second)
+        #expect(second.isReadable && model.queuedMovies.isEmpty)
+        #expect(try model.store.load().movies.isEmpty)
+    }
+
+    @Test func failedOrStaleTrashPreservesFileProgressAndQueue() throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let path = test.folder.appendingPathComponent("video.mp4")
+        try Data("original".utf8).write(to: path)
+        model.importMovies([path])
+        let movie = try #require(model.state.movies.first)
+        model.remember(movie.id, position: 25, duration: 200, finished: false)
+        model.addToQueue(movie)
+        let target = try #require(LocalVideoFile(movie))
+        model.removeMovie(movie, trash: target) { _ in throw CocoaError(.fileWriteNoPermission) }
+        #expect(model.alert?.contains("Trash") == true)
+        #expect(model.queuedMovies.first?.position == 25 && movie.isReadable)
+        try Data("replaced".utf8).write(to: path, options: .atomic)
+        model.removeMovie(movie, trash: target) { _ in Issue.record("A replacement reached Trash") }
+        #expect(model.alert?.contains("changed") == true)
+        #expect(try Data(contentsOf: path) == Data("replaced".utf8))
+        let saved = try model.store.load()
+        #expect(saved.playQueue == [movie.id] && saved.movies.first?.position == 25)
+        try FileManager.default.removeItem(at: path)
+        #expect(LocalVideoFile(movie) == nil)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        #expect(LocalVideoFile(movie) == nil)
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createSymbolicLink(at: path, withDestinationURL: model.store.file)
+        #expect(LocalVideoFile(movie) == nil)
+        model.removeMovie(movie)
+        #expect(try model.store.load().movies.isEmpty)
+        #expect(FileManager.default.fileExists(atPath: path.path))
+    }
+
+    @Test func failedLibrarySavePreventsTrash() throws {
+        let test = try TestLibrary()
+        defer { test.clean() }
+        let model = test.model
+        let path = test.folder.appendingPathComponent("video.mp4")
+        try Data("original".utf8).write(to: path)
+        model.importMovies([path])
+        let movie = try #require(model.state.movies.first)
+        let file = try #require(LocalVideoFile(movie))
+        try FileManager.default.removeItem(at: model.store.file)
+        try FileManager.default.createDirectory(at: model.store.file, withIntermediateDirectories: false)
+        model.removeMovie(movie, trash: file) { _ in Issue.record("Unwritable library allowed trash") }
+        model.removeMovie(movie)
+        #expect(model.state.movies == [movie] && movie.isReadable)
+        #expect(model.alert?.contains("Couldn’t save") == true)
+    }
+
     @Test func cleanupOptInAndConfirmationsBelongToTheAccount() async throws {
         let test = try TestLibrary()
         defer { test.clean() }

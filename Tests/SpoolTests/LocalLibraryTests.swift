@@ -71,6 +71,15 @@ import Testing
         #expect(library.show(series.key)?.preferredSeason(for: .watched) == 18)
     }
 
+    @Test func localMatchesIncludeEpisodeTitlesAndFilenames() {
+        let renamed = file("copy.mkv", series, number: 5)
+        #expect(renamed.matches("PART 5"))
+        #expect(renamed.matches("s18e05"))
+        #expect(renamed.matches("copy"))
+        #expect(!renamed.matches("Part 6"))
+        #expect(file("Test.Pattern.S18E10.mkv").matches("test pattern"))
+    }
+
     @Test func duplicateFilesRemainSelectableButOnlyPlayOnce() throws {
         let videos = [file("first.mkv", series, number: 2), file("copy.mkv", series, number: 2),
                       file("earlier.mkv", series, number: 1), file("last.mkv", series, number: 4)]
@@ -78,5 +87,37 @@ import Testing
         #expect(season.episodes.count == 4)
         #expect(season.playlist() == [videos[2], videos[0], videos[3]])
         #expect(season.playlist(from: season.episodes[2]) == [videos[1], videos[3]])
+    }
+
+    @Test func titleSortingUsesCalendarDatesAndKeepsUnknownValuesLast() throws {
+        let late = try #require(Catalog.title(["id":"tt1", "name":"Part 10", "releaseInfo":"2024",
+            "released":"2024-10-01T00:00:00.000Z", "imdbRating":"9.8"], kind: .movie))
+        let early = Title(id:"tt2", kind:.movie, name:"part 2", year:"2024", rating:"10",
+                          released:Title.releaseDay("2024-02-29"))
+        let unknown = Title(id:"tt3", kind:.archive, name:"Alpha", year:"N/A", rating:"0")
+        let series = Title(id:"tt4", kind:.series, name:"Series", year:"1998–2026", rating:"—")
+        let firstPage = [late, unknown, series]
+        let all = firstPage + [early]
+        #expect(late.released != nil && early.released != nil)
+        #expect(Title.releaseDay("2023-02-29") == nil)
+        #expect(MediaSort.newest.titles(firstPage) == [late, series, unknown])
+        #expect(MediaSort.newest.titles(all) == [late, early, series, unknown])
+        #expect(MediaSort.oldest.titles(all) == [series, early, late, unknown])
+        #expect(MediaSort.title.titles(all) == [unknown, early, late, series])
+        #expect(MediaSort.reverseTitle.titles(all) == [series, late, early, unknown])
+        #expect(MediaSort.rating.titles(all) == [early, late, unknown, series])
+        #expect(MediaSort.popular.titles(all) == all)
+        #expect(MediaSort.relevance.titles(all) == all)
+    }
+
+    @Test func sortImportsByStandaloneYearsAndKeepSeasonOrder() throws {
+        let show = Title(id:"tt5", kind:.series, name:"Show", year:"2011–")
+        let videos = [file("Film.1920x1080.mp4"), file("one.mkv", show, number: 10),
+                      file("Late (2021).mkv"), file("Early.1997.1080p.mp4"), file("two.mkv", show, number: 2)]
+        let library = LocalLibrary(videos)
+        #expect(library.visible(filter:.all, sort:.newest).map(\.name) == ["Late (2021)", "Show", "Early.1997.1080p", "Film.1920x1080"])
+        #expect(library.visible(filter:.all, sort:.oldest).map(\.name) == ["Early.1997.1080p", "Show", "Late (2021)", "Film.1920x1080"])
+        #expect(library.show(show.key)?.seasons.first?.episodes.map(\.episode.number) == [2,10])
+        #expect(library.visible(filter:.all, sort:.recent).map(\.id) == library.entries.map(\.id))
     }
 }

@@ -11,12 +11,13 @@ internal sealed partial class MainWindow
         dialog = new();
         var ct = dialog.Token;
         var close = Tool("close","Close",Dismiss);
-        var head = Columns("*,Auto",14,Txt(title,22,Ink,Bold),close);
+        var head = Columns("*,Auto",14,Display(title,23),close);
         var inner = Stack(21,head,content);
         KeyboardNavigation.SetTabNavigation(inner,KeyboardNavigationMode.Cycle);
-        var card = Box(Scroll(inner),Brush("#19191E"),24,17,Brush("#37373D"));
+        var card = Box(Scroll(inner),Side,24,17,Brush("#37373D"));
         card.Width=width;
-        card.MaxHeight=ClientSize.Height-54;
+        // Let the viewer adjust its scroll range while the window resizes.
+        card.Margin=new Thickness(27);
         card.BoxShadow = BoxShadows.Parse("0 16 65 0 #80000000");
         var shade = new Border { Background=Brush("#BB060609") };
         shade.PointerPressed += (_,e) => { e.Handled=true; Dismiss(); };

@@ -53,14 +53,29 @@ private final class RenderingContext: @unchecked Sendable {
         self.settings = settings
     }
 
+    /// load-scripts only controls user scripts. mpv 0.42 starts its built-in Lua
+    /// clients separately, and their JIT code can be rejected by the hardened runtime.
+    /// Spool supplies its own controls and plays local files without any scripts.
+    static func disableScripts(_ mpv: OpaquePointer) -> Bool {
+        let switches = [
+            "config", "load-scripts", "osc", "ytdl", "load-stats-overlay", "load-console",
+            "load-auto-profiles", "load-select", "load-positioning", "load-commands", "load-context-menu"
+        ]
+        return switches.allSatisfy { mpv_set_option_string(mpv, $0, "no") >= 0 }
+    }
+
     func open(_ movie: LocalMovie, output: VideoOutput) {
         guard handle == nil, failure == nil else { return }
         guard movie.path.isFileURL, movie.path.lastPathComponent.isVideo,
               let mpv = mpv_create() else { failure = "Couldn’t initialize the player."; return }
         context = RenderingContext(mpv, output: output)
+        guard Self.disableScripts(mpv) else {
+            failure = "Couldn’t disable the player’s built-in scripts. Please update Spool."
+            close()
+            return
+        }
         let options = [
-            "config":"no", "load-scripts":"no", "ytdl":"no", "osc":"no", "input-default-bindings":"no",
-            "input-vo-keyboard":"no", "terminal":"no", "osd-level":"0", "keep-open":"yes",
+            "input-default-bindings":"no", "input-vo-keyboard":"no", "terminal":"no", "osd-level":"0", "keep-open":"yes",
             "vo":"gpu-next", "gpu-api":"vulkan", "gpu-context":"moltenvk", "hwdec":"videotoolbox",
             "sub-auto":"exact", "audio-file-auto":"no", "access-references":"no", "load-unsafe-playlists":"no",
             "mute": muted ? "yes" : "no", "speed": "\(speed)",
@@ -70,8 +85,12 @@ private final class RenderingContext: @unchecked Sendable {
         #if DEBUG
         if WindowCheck.directory != nil {
             WindowCheck.player = self
-            mpv_set_option_string(mpv, "mute", "yes")
-            mpv_set_option_string(mpv, "ao", "null")
+            guard mpv_set_option_string(mpv, "mute", "yes") >= 0,
+                  mpv_set_option_string(mpv, "ao", "null") >= 0 else {
+                failure = "Couldn’t disable audio output for the playback check."
+                close()
+                return
+            }
             settings.muted = true
         }
         #endif

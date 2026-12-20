@@ -17,14 +17,14 @@ internal sealed partial class MainWindow
         var location = Btn("Open folder",() => ShowFolder(State.Folder),"folder");
         var top = Stack(18,Heading("Downloads",toPc ? location : refresh));
         var tabs = Tabs(["TorBox",$"To PC ({session.Jobs.Count()})"],toPc ? 1 : 0,i => { toPc=i==1; downloadFilter=""; Draw(); });
-        var filter = new TextBox { Watermark="Filter downloads", Text=downloadFilter,Width=215,MaxLength=200,
-            InnerLeftContent=IconOf("search",15,Dim).MarginOf(11,0,0,0) }.Named("Filter downloads");
+        var filter = FilterField("Filter downloads",downloadFilter);
         var list = new Border();
         void UpdateList()
         {
             progressViews.Clear();
             list.Child = toPc ? Transfers() : RemoteItems();
         }
+        filter.IsVisible = toPc || session.Account != null;
         filter.TextChanged += (_,_) =>
         {
             if ((filter.Text ?? "") == downloadFilter) return;
@@ -37,6 +37,19 @@ internal sealed partial class MainWindow
         return top;
     }
     private bool MatchDownload(string name) => name.Contains(downloadFilter.Trim(),StringComparison.OrdinalIgnoreCase);
+    private Control TransferArt(Film? film,string icon,IBrush color,IBrush surface)
+    {
+        if (film == null)
+        {
+            var tile = Box(IconOf(icon,22,color).Centered(),surface,0,14);
+            tile.Width=tile.Height=50;
+            return tile.Centered();
+        }
+        var poster=art.Picture(film.Poster,8);
+        poster.Width=50; poster.Height=74;
+        return poster.Centered();
+    }
+
     private Control RemoteItems()
     {
         if (session.Account == null)
@@ -47,7 +60,7 @@ internal sealed partial class MainWindow
         }
         var list = Stack(11);
         if (session.CloudIssue != null) list.Children.Add(ErrorRow(session.CloudIssue,() => _ = session.Refresh()));
-        foreach (var item in session.Items.Where(i => MatchDownload(i.Name)))
+        foreach (var item in session.Items.Where(i => MatchDownload(i.Name) || i.Files.Any(f => MatchDownload(f.Name))))
         {
             var files = item.Files.Where(f => f.Savable).ToArray();
             var tracking = session.Tracked.Where(p => p.Item == item.Id).ToArray();
@@ -64,7 +77,7 @@ internal sealed partial class MainWindow
                 else if (files.All(f => session.Queued(item,f))) actions.Children.Add(Btn("View queue",ShowTransfers,"download"));
                 else if (files.Length == 1)
                     actions.Children.Add(Btn("Save to PC",() => { session.SaveFiles(item,files); ShowTransfers(); },"download","primary"));
-                else actions.Children.Add(Btn("Choose files",() => SelectFiles(item),"folder","primary"));
+                else actions.Children.Add(Btn("Choose files",() => SelectFiles(item),"folder"));
             }
             if (!deleting) actions.Children.Add(Tool("trash","Delete from TorBox",() => ConfirmTorBoxDelete(item),color:Soft));
             string status = item.Ready && files.Length == 0 ? "No supported media" : item.Status;
@@ -72,10 +85,16 @@ internal sealed partial class MainWindow
                 item.Size > 0 ? Format.Bytes(item.Size) : null, item.Ready ? files.Length + (files.Length == 1 ? " file" : " files") :
                 item.Speed > 0 ? Format.Bytes(item.Speed)+"/s" : null, tracking.Any(p => p.Automatic) ? "Auto-save on" : null);
             var title = Txt(item.Name,15,Ink,SemiBold).Hint(item.Name);
-            var details = Stack(7,title,Columns("Auto,*",9,Chip(status,item.Stopped ? Bad : item.Ready ? Good : Accent),Txt(meta,12.5,Dim).Hint(meta)));
-            if (!item.Ready && !item.Stopped && item.Progress > 0) details.Children.Add(Bar(item.Progress));
-            list.Children.Add(Box(Columns("Auto,*,Auto",15,Box(IconOf(item.Id.Kind == CloudKind.Torrent ? "box" : "link",19,Soft),Raised,11,10).Centered(),
-                details.Align(HorizontalAlignment.Stretch),actions),Tile,16,12,Rim));
+            var color = item.Stopped ? Bad : item.Ready ? Good : Accent;
+            var surface = item.Stopped ? Brush("#392529") : item.Ready ? Brush("#19312C") : Brush("#35251F");
+            var badge = Box(Row(5,IconOf(item.Stopped ? "warning" : item.Ready ? "check" : "download",13,color),
+                Txt(status,12,color,SemiBold)),surface,0,14);
+            badge.Padding = new Thickness(9,4);
+            var details = Stack(9,title,Columns("Auto,*",10,badge,Txt(meta,12.5,Soft).Hint(meta)));
+            if (!item.Ready && !item.Stopped && item.Progress > 0)
+                details.Children.Add(Columns("*,Auto",14,Bar(item.Progress),Txt($"{item.Progress:P0}",13,Ink,SemiBold)));
+            var cover = TransferArt(tracking.FirstOrDefault()?.Selection.Film,item.Id.Kind == CloudKind.Torrent ? "box" : "link",color,surface);
+            list.Children.Add(Box(Columns("Auto,*,Auto",16,cover,details.Align(HorizontalAlignment.Stretch),actions),Tile,18,14,Rim));
         }
         if (session.More) list.Children.Add(Btn("Load older downloads",() => _ = session.Refresh(true)).Centered());
         if (list.Children.Count == 0)
@@ -166,7 +185,9 @@ internal sealed partial class MainWindow
         {
             var label=Txt("",12.5,Dim);
             var progress=Bar();
-            var info=Stack(7,Txt(job.Filename,14,Ink,SemiBold).Hint(job.Filename),label,progress);
+            var title=job.Selection.DisplayName is { Length: >0 } display ? display : job.Filename;
+            var fraction=Txt("",13,Ink,SemiBold);
+            var info=Stack(8,Txt(title,15,Ink,SemiBold).Hint(job.Filename),Columns("*,Auto",12,progress,fraction),label);
             void UpdateProgress()
             {
                 string rate = job.Speed <= 0 ? "" : Format.Bytes(job.Speed) + "/s";
@@ -176,6 +197,8 @@ internal sealed partial class MainWindow
                 label.Text=Format.Join(job.Phase.ToString(),amount,rate,eta);
                 progress.IsIndeterminate=job.Phase == Phase.Saving && job.Total <= 0;
                 progress.Value=job.Progress;
+                progress.Foreground=job.IsActive ? Accent : Dim;
+                fraction.Text=job.Total > 0 ? $"{job.Progress:P0}" : "";
             }
             progressViews[job.Id] = UpdateProgress;
             UpdateProgress();
@@ -200,7 +223,8 @@ internal sealed partial class MainWindow
             }
             actions.Children.Add(Tool("close","Cancel transfer",() => Ask("Cancel this transfer?",
                 "This removes the partial copy on this PC. Completed files and TorBox downloads stay in place.","Cancel transfer",() => session.Cancel(job))));
-            list.Children.Add(Box(Columns("*,Auto",15,info,actions),Tile,16,11,Rim));
+            var cover=TransferArt(job.Selection.Film,"download",job.IsActive ? Accent : Soft,job.IsActive ? Brush("#35251F") : Raised);
+            list.Children.Add(Box(Columns("Auto,*,Auto",16,cover,info.Align(HorizontalAlignment.Stretch),actions),Tile,18,14,Rim));
         }
         if (list.Children.Count == 0)
         {

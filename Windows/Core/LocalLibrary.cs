@@ -2,6 +2,37 @@ using System.Text.RegularExpressions;
 
 namespace Spool;
 
+// Keep the confirmation tied to a single library entry and the file the user saw.
+public sealed class LibraryRemoval(Movie movie)
+{
+    public Movie Movie { get; } = movie;
+    private sealed record Stamp(long Size,DateTime Created,DateTime Modified);
+    private readonly Stamp? file = Inspect(movie);
+    public bool CanRecycle => file != null;
+
+    private static Stamp? Inspect(Movie movie)
+    {
+        var path = movie.Path;
+        if (!Path.IsPathFullyQualified(path) || !Media.Video(path) || path.IndexOfAny(['*','?','\0']) >= 0) return null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || (info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+                (movie.Bytes != 0 && movie.Bytes != info.Length)) return null;
+            return new(info.Length,info.CreationTimeUtc,info.LastWriteTimeUtc);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
+    }
+
+    internal void Recycle(Action<string> recycle)
+    {
+        if (file == null || file != Inspect(Movie))
+            throw new UserError("The file changed or is unavailable. Check it in Explorer before trying again.");
+        recycle(Movie.Path);
+        if (File.Exists(Movie.Path)) throw new UserError("Windows couldn’t remove the video. It’s still in your library.");
+    }
+}
+
 public sealed record LocalEpisode(Movie Movie, Episode Episode)
 {
     public string Label => string.IsNullOrWhiteSpace(Episode.Name) ? $"Episode {Episode.Number}" : $"E{Episode.Number}  ·  {Episode.Name}";

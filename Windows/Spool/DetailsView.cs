@@ -38,8 +38,10 @@ internal sealed partial class MainWindow
         gettingDetails=false;
         if (film.Kind == Kind.Series)
         {
-            episode = detail?.Episodes.FirstOrDefault() ?? new(1,1);
-            manualEpisode = detail?.Episodes.Length is null or 0;
+            var requested = route.Requested;
+            episode = requested == null ? detail?.Episodes.FirstOrDefault() ?? new(1,1)
+                : detail?.Episodes.FirstOrDefault(e => e.Code == requested.Code) ?? requested;
+            manualEpisode = detail?.Episodes.Any(e => e.Code == episode.Code) != true;
             Lookup(film);
         }
         Redraw();
@@ -87,14 +89,33 @@ internal sealed partial class MainWindow
     private Control DetailView(Film initial)
     {
         var film = detail?.Title ?? initial;
-        var cover = art.Picture(film.Poster,10);
-        cover.Width=140; cover.Height=207;
-        var title = Txt(film.Name,28,Ink,Bold,true,2);
-        var info = Stack(11,Eyebrow(film.Kind switch { Kind.Series => "TV show", Kind.Archive => "Internet Archive", _ => "Movie" },Accent),
-            Columns("*,Auto",10,title,BookmarkButton(film)),Metadata(film));
-        if (!string.IsNullOrWhiteSpace(film.Overview)) info.Children.Add(Copy(film.Overview,Soft,4).Hint(film.Overview));
-        if (detail?.Cast.Length > 0) info.Children.Add(Txt("With " + string.Join(", ",detail.Cast.Take(4)),13,Dim));
-        var stack = Stack(19,Columns("Auto,*",24,cover,info.Align(HorizontalAlignment.Stretch)).MarginOf(0,6,0,5));
+        var cover = art.Picture(film.Poster,13);
+        cover.Width=Usable < 700 ? 124 : 148;
+        cover.Height=cover.Width*1.5;
+        var type = film.Kind switch { Kind.Series => "TV show", Kind.Archive => "Internet Archive", _ => "Movie" };
+        var info = Stack(11,Row(8,IconOf(film.Kind == Kind.Series ? "tv" : "movies",15,Accent),Eyebrow(type,Accent)),
+            Display(film.Name,Usable < 700 ? 34 : 42,2).Hint(film.Name),Metadata(film));
+        if (!string.IsNullOrWhiteSpace(film.Overview))
+            info.Children.Add(Copy(film.Overview,Brush("#E0E1E7"),3).Hint(film.Overview));
+        if (detail?.Cast.Length > 0)
+        {
+            var cast = "With " + string.Join(", ",detail.Cast.Take(4));
+            info.Children.Add(Txt(cast,13,Soft).Hint(cast));
+        }
+        var actions = Row(10);
+        if (State.Movies.FirstOrDefault(m => m.Selection.Film?.Key == film.Key && m.Selection.Episode?.Code == episode?.Code) is {} local)
+        {
+            var label = (local.Resume ? "Resume" : "Play") + (episode != null ? " " + episode.Code : "");
+            var play = Btn(label,() => Play(local),"play","primary");
+            play.IsEnabled=File.Exists(local.Path);
+            actions.Children.Add(play);
+        }
+        actions.Children.Add(BookmarkButton(film,true));
+        info.Children.Add(actions.MarginOf(0,5,0,0));
+        info.MaxWidth=510;
+        var content = Columns("Auto,*",25,cover.Centered(),info.StartAt()).MarginOf(Gutter,ToolbarHeight + 24,Gutter,22);
+        var header = Layers(Backdrop(film,true),content).MarginOf(-Gutter,0,-Gutter,0);
+        var stack = Stack(20,header);
         if (detailError != null) stack.Children.Add(ErrorRow(detailError,() => { StartDetails(initial); Redraw(); }));
         if (film.Kind == Kind.Series)
         {
@@ -114,7 +135,7 @@ internal sealed partial class MainWindow
         }
         var refresh = Tool("refresh","Refresh downloads",() => Lookup(film));
         tools.Children.Add(refresh);
-        var heading = Txt("Downloads",20,Ink,SemiBold);
+        var heading = Display("Sources",23);
         stack.Children.Add(Usable >= 686 ? Columns("*,Auto",12,heading,tools) : Stack(10,heading,tools));
         if (sourceError != null || cacheError != null)
             stack.Children.Add(ErrorRow(sourceError ?? "Cache check failed. " + cacheError,() => Lookup(film)));
@@ -128,7 +149,7 @@ internal sealed partial class MainWindow
             2 => visible.OrderByDescending(r => r.Rank).ThenByDescending(r => r.Seeds),
             _ => visible.OrderByDescending(r => r.Input.PublicVideo && r.Provider == "W3C").ThenByDescending(Hit)
         };
-        var list = Stack(9);
+        var list = Stack(0);
         foreach (var release in visible)
         {
             var label = Txt(release.Name,14,Ink,SemiBold).Hint(release.Name);
@@ -137,19 +158,23 @@ internal sealed partial class MainWindow
             var row = Stack(6,label,Txt(stats,12.5,Dim).Hint(stats)).Align(HorizontalAlignment.Stretch);
             var badges = Row(7);
             if (Hit(release)) badges.Children.Add(Chip("Cached",Good,Brush("#163329")));
-            if (release.Quality != "") badges.Children.Add(Chip(release.Quality));
+            var qualityLabel = release.Quality != "" ? release.Quality : release.Input.Label;
+            var badge = Chip(qualityLabel,release.Quality == "4K" ? Accent : Ink,release.Quality == "4K" ? Brush("#392721") : Raised);
+            badge.Width=64; badge.Height=34; badge.CornerRadius = new CornerRadius(9);
+            badge.Child!.HorizontalAlignment = HorizontalAlignment.Center;
             if (release.Input.PublicVideo) badges.Children.Add(Chip("Direct",Good,Brush("#163329")));
             var download = Btn("Download",() => Confirm(release,new(film,episode,release.Filename)),"download");
-            list.Children.Add(Box(Columns("*,Auto,Auto",14,row,badges,download),Tile,15,11,Rim));
+            if (list.Children.Count > 0) list.Children.Add(new Border { Height=1,Background=Rim }.MarginOf(16,0,16,0));
+            list.Children.Add(Columns("Auto,*,Auto,Auto",15,badge,row,badges,download).MarginOf(16,16,16,16));
         }
-        if (list.Children.Count == 0 && !looking && !checkingCache && sourceError == null)
+        if (list.Children.Count > 0) stack.Children.Add(Box(list,Tile,0,14,Rim));
+        else if (!looking && !checkingCache && sourceError == null)
         {
             bool filtered = quality > 0 || cachedOnly;
-            list.Children.Add(Empty("search",filtered ? "No matching downloads" : "No downloads found",
+            stack.Children.Add(Empty("search",filtered ? "No matching downloads" : "No downloads found",
                 filtered ? "Try another quality or include uncached files." : "Choose another episode or add a link from a source you trust.",
                 filtered ? Btn("Clear filters",() => { quality=0; cachedOnly=false; Redraw(); }) : Btn("Add link",() => AddLink(),"plus")));
         }
-        stack.Children.Add(list);
         return stack;
     }
     private Control Episodes(Film film)
@@ -176,7 +201,17 @@ internal sealed partial class MainWindow
         var seasonDownload = new Season(detail!,current.Season);
         var download = Btn("Download season",() => DownloadSeason(seasonDownload),"download","primary");
         var manual = Btn("Enter manually",() => { manualEpisode=true; Redraw(); },style:"ghost",tint:Dim);
-        return Usable >= 700 ? Columns("Auto,*,Auto,Auto",10,selectSeason,selectEpisode,manual,download)
-            : Stack(9,Columns("Auto,*,Auto",10,selectSeason,selectEpisode,download),manual.StartAt());
+        var position = Array.IndexOf(available,current);
+        var previous = Tool("prev","Previous episode",() => Select(available[position-1]),size:16);
+        var next = Tool("next","Next episode",() => Select(available[position+1]),size:16);
+        previous.IsEnabled = position > 0;
+        next.IsEnabled = position >= 0 && position+1 < available.Length;
+        var navigation = Row(4,previous,next);
+        selectEpisode.MaxWidth=360;
+        selectEpisode.HorizontalAlignment=HorizontalAlignment.Left;
+        selectEpisode.Width=Math.Clamp(Usable-(Usable >= 830 ? 540 : 240),165,360);
+        var controlsRow = Usable >= 830 ? (Control)Columns("Auto,*,Auto",10,selectSeason,selectEpisode,Row(12,manual,navigation,download))
+            : Stack(10,Columns("Auto,*,Auto",10,selectSeason,selectEpisode,navigation),Columns("*,Auto",10,manual.StartAt(),download));
+        return Stack(19,controlsRow,new Border { Height=1,Background=Rim });
     }
 }

@@ -43,6 +43,10 @@ public sealed class Movie
     public bool Finished { get; set; }
     [JsonIgnore] public string Name => Selection.Film == null ? System.IO.Path.GetFileNameWithoutExtension(Path) : Selection.DisplayName;
     [JsonIgnore] public string PlaybackTitle => LocalLibrary.Identify(this) is {} info ? Format.Join(info.Show,info.Episode.Code) : Name;
+    public bool Matches(string term) => Name.Contains(term,StringComparison.OrdinalIgnoreCase) ||
+        System.IO.Path.GetFileName(Path).Contains(term,StringComparison.OrdinalIgnoreCase) ||
+        Selection.Episode?.Name.Contains(term,StringComparison.OrdinalIgnoreCase) == true ||
+        PlaybackTitle.Contains(term,StringComparison.OrdinalIgnoreCase);
     [JsonIgnore] public bool Resume => Position >= 3 && !Finished;
     [JsonIgnore] public double Progress => Finished ? 1 : Duration > 0 ? Math.Clamp(Position / Duration,0,1) : 0;
 }
@@ -51,6 +55,7 @@ public sealed partial class Library
 {
     public List<Guid> PlayQueue { get; init; } = [];
     public List<Film> Watchlist { get; init; } = [];
+    public Dictionary<string,string> SortOrders { get; set; } = [];
     public List<Movie> Movies { get; init; } = [];
     public List<Pending> Pending { get; init; } = [];
     public List<Transfer> Transfers { get; init; } = [];
@@ -126,6 +131,7 @@ public sealed class LibraryStore(string directory)
         {
             var library = JsonSerializer.Deserialize<Library>(File.ReadAllBytes(FilePath)) ?? throw new JsonException();
             Validate(library);
+            library.SortOrders ??= [];
             var available = library.Movies.Select(m => m.Id).ToHashSet();
             library.PlayQueue.RemoveAll(id => !available.Remove(id));
             foreach (var t in library.Transfers)

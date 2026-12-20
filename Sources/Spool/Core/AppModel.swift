@@ -41,6 +41,7 @@ enum Panel: Identifiable {
 
 @Observable @MainActor final class AppModel {
     let catalog: Catalog
+    let browse = BrowseState()
     let service: any CloudService
     private let credentials: any CredentialStore
     let fileDownload: any FileDownloading
@@ -54,18 +55,19 @@ enum Panel: Identifiable {
 
     var page: Page = .discover
     var detail: Title?
+    private(set) var detailEpisode: Episode?
     var query = ""
     var searchFocus = false
     var panel: Panel?
     var alert: String?
     var notice: String?
     var libraryShowID: String?
+    var libraryFilter = ""
     let playbackSettings = PlaybackSettings()
     var playingQueue = false
     var playing: LocalMovie? {
         didSet { if playing == nil { playingQueue = false } }
     }
-    var spotlightIndex = 0
     var activityFilter = ""
     var showingTransfers = true
     var profile: Account?
@@ -278,12 +280,14 @@ enum Panel: Identifiable {
         query = ""
         activityFilter = ""
         libraryShowID = nil
+        libraryFilter = ""
         page = target
         if target == .downloads { Task { await refreshCloud() } }
     }
 
-    func open(_ title: Title) {
+    func open(_ title: Title, episode: Episode? = nil) {
         searchFocus = false
+        detailEpisode = episode
         detail = title
     }
 
@@ -348,10 +352,28 @@ enum Panel: Identifiable {
         save()
     }
 
-    func removeMovie(_ movie: LocalMovie) {
-        state.movies.removeAll { $0.id == movie.id }
-        state.playQueue?.removeAll { $0 == movie.id }
-        save()
-        toast("Removed from library. The file is still on your Mac.")
+    func removeMovie(_ movie: LocalMovie, trash file: LocalVideoFile? = nil,
+                     moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
+        guard !appLock.locked, let current = state.movies.first(where: { $0.id == movie.id }),
+              current.path == movie.path else { return }
+        guard playing?.id != current.id else { alert = "Close the player before removing this video."; return }
+        if let file {
+            guard save() else { return }
+            do { try moveToTrash(file.verifiedPath(for: current)) }
+            catch {
+                alert = (error as? SpoolError)?.message ??
+                    "Couldn’t move “\(current.path.lastPathComponent)” to Trash. Check access in Finder. The video is still in your library."
+                return
+            }
+        }
+        let previous = state
+        state.movies.removeAll { $0.id == current.id }
+        state.playQueue?.removeAll { $0 == current.id }
+        guard save() else {
+            if file == nil { state = previous }
+            else { alert = "The video is in Trash, but Spool couldn’t save the library change. Check disk space and folder permissions." }
+            return
+        }
+        toast(file == nil ? "Removed from library" : "Video moved to Trash")
     }
 }

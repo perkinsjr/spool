@@ -27,6 +27,7 @@ try
         Console.WriteLine("PASS  Windows DPAPI save, load and forget");
     }
     Offline.Run(folder);
+    if (args.Contains("--catalog")) await Live.Discovery();
     if (args.Contains("--cdn")) await Live.Cdn(folder);
     if (args.Contains("--live")) await Live.Providers(folder);
     Console.WriteLine("All selected tests passed.");

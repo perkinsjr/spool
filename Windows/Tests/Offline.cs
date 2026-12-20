@@ -82,6 +82,8 @@ internal static class Offline
     {
         await Input();
         Console.WriteLine("PASS  Media, filename, episode and URL policies");
+        await Discovery();
+        Console.WriteLine("PASS  New releases, local calendar dates, aired episodes, Spotlight, paging and refresh");
         await Security(Path.Combine(folder,"security"));
         Console.WriteLine("PASS  Login persistence, app lock, cancellation, failed saves and deletion");
         await Cloud(folder);
@@ -90,6 +92,8 @@ internal static class Offline
         Console.WriteLine("PASS  Season scan, cached packs, opt-in, duplicate prevention, cancellation and local saving");
         LocalPlayback(Path.Combine(folder,"playback"));
         Console.WriteLine("PASS  Show grouping, season order, saved queue, duplicate copies, skipping and missing files");
+        await SortingAndRemoval(Path.Combine(folder,"library"));
+        Console.WriteLine("PASS  Browse order, dates, library preferences, removal, recycle cancellation and file checks");
         await TransferChecks(folder);
         Console.WriteLine("PASS  Redirects, signed tokens, link checks, sizes and resume");
         await Queue(Path.Combine(folder,"queue"));
@@ -98,6 +102,113 @@ internal static class Offline
         Console.WriteLine("PASS  Account-specific TorBox cleanup, pack safety, failures, manual deletion and retries");
         Console.WriteLine($"PASS  {count} offline assertions");
     });
+    private static async Task Discovery()
+    {
+        var launch = new DateTimeOffset(2026,12,18,12,0,0,TimeSpan.Zero);
+        var january = new DiscoveryCalendar(new(2027,1,2));
+        Check(january.Releases(Kind.Movie).Select(f => f.Year).SequenceEqual([2027,2026]),"January includes previous year");
+        Check(CatalogFeed.Years(Kind.Movie,2026).Last()==1920 && CatalogFeed.Years(Kind.Series,2026).Last()==1960,"Available release years");
+        var first = new Film("tt3",Kind.Movie,"First",Released:january.Today.AddDays(-89));
+        var second = new Film("tt4",Kind.Movie,"Second",Released:january.Today);
+        Check(january.NewTitles([first,first with { Released=null },first with { Released=january.Today.AddDays(-90) },
+            second,first,second with { Released=january.Today.AddDays(1) }]).SequenceEqual([second,first]),"New releases are unique and only include the past 90 days");
+        var series = new Film("tt99",Kind.Series,"A show","2002–2010",Genres:["Comedy","Drama"]);
+        Check(new CatalogFeed(Kind.Series,Genre:"drama",Year:2002).Matches(series) &&
+            !new CatalogFeed(Kind.Series,Year:2010).Matches(series),"Filter by show premiere year and genre");
+        Check(AiredEpisode.Timestamp("2026-12-18T07:00:00-05:00")==launch && AiredEpisode.Timestamp("bad")==null,"Honor air time offsets");
+        Check(DiscoveryCalendar.Spotlight([],[]).SequenceEqual(Film.Spotlight),"Bundled fallback when offline");
+        Check(AiredEpisode.Timestamp("2026-12-17")?.LocalDateTime.Day==17,"Date-only airings keep the local calendar date");
+        var repeated = new CatalogPage([first],[],1,true);
+        Check(!repeated.Append(repeated).HasMore,"A repeated result page ends pagination");
+        Check(DiscoveryCalendar.Spotlight([first],[]).Single()==first,"Live selection without a description");
+        int calls = 0;
+        string response = "initial";
+        using var network = new Network(new Handler(req =>
+        {
+            calls++;
+            Check(req.Headers.Authorization == null && req.RequestUri!.Host=="v3-cinemeta.strem.io","Public feeds only");
+            if (response=="offline") return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            if (response=="new") return MockTorBox.Json(new { metas=new[] { new { id="tt200",name="Replacement",description="New",releaseInfo="2026" } } });
+            return req.RequestUri!.AbsolutePath switch
+            {
+                "/catalog/movie/top.json" => MockTorBox.Json(new { metas=new[] { new { id="tt1",name="Trending",description="Synopsis" } } }),
+                "/catalog/series/top.json" or "/catalog/series/year/genre=2026.json" => MockTorBox.Json(new
+                {
+                    metas=new[] { new { id="tt2",name="Show",description="Synopsis",videos=new object[] {
+                        new { season=1,number=1,name="Pilot",released="2026-12-01T09:00:00Z" },
+                        new { season=2,episode=7,firstAired="2026-12-18T10:30:00.000Z" },
+                        new { season=2,episode=8,released="2026-12-18T15:00:00Z" },
+                        new { season=2,episode=9,released="bad" },
+                        new { season=0,episode=1,released="2026-12-18T11:00:00Z" }
+                    } } }
+                }),
+                "/catalog/movie/year/genre=2026.json" => MockTorBox.Json(new { metas=new[] {
+                    new { id="tt3",name="Recent",released="2026-12-16" },new { id="tt4",name="Future",released="2026-12-19" },
+                    new { id="tt5",name="Reissue",released="1993-02-23" } } }),
+                _ => throw new UserError("Unexpected feed")
+            };
+        }));
+        var catalog = new Catalog(network);
+        var browse = new BrowseState();
+        await browse.Refresh(catalog,launch,default);
+        Check(calls==4 && browse.Status(browse.Calendar.Home)==(false,false,launch),"Startup loads four feeds once");
+        Check(browse.Spotlight.Select(f => f.Id).SequenceEqual(["tt1","tt2"]),"Trending titles alternate");
+        Check(browse.Calendar.NewTitles(browse.Lists(browse.Calendar.Releases(Kind.Movie)).Single().Page.Films).Single().Id=="tt3",
+            "Exclude reissues and future movies");
+        Check(browse.Calendar.NewTitles(browse.Lists(browse.Calendar.Releases(Kind.Series)).Single().Page.Films).Single().Id=="tt2",
+            "Derive premiere day from dated first episode");
+        var aired = browse.Lists(browse.Calendar.Feeds(Kind.Series,new(BrowseTab.Aired))).SelectMany(l => l.Page.Episodes);
+        Check(DiscoveryCalendar.RecentlyAired(aired,launch,false).Select(i => i.Episode.Code).SequenceEqual(["S02E07","S01E01"]),
+            "Deduplicate episodes and exclude specials, upcoming and missing dates");
+        Check(DiscoveryCalendar.RecentlyAired(aired,launch.AddHours(3),true).Single().Episode.Code=="S02E08",
+            "One per show on Discover as episodes air");
+        response = "offline";
+        await browse.Refresh(catalog,launch.AddHours(4).AddSeconds(-1),default);
+        Check(calls==4,"Do not poll the network before four hours");
+        await browse.Refresh(catalog,launch.AddHours(4),default);
+        Check(calls==8 && browse.Status(browse.Calendar.Home)==(false,true,launch) && browse.Spotlight[0].Id=="tt1",
+            "Four-hour refresh preserves content and timestamp on errors");
+        response = "new";
+        var retry = launch.AddHours(4).AddSeconds(2);
+        await browse.Refresh(catalog,retry,default);
+        Check(calls==8,"Failure retry cooldown");
+        await browse.Refresh(catalog,retry,default,true);
+        Check(calls==12 && browse.Status(browse.Calendar.Home)==(false,false,retry) && browse.Spotlight[0].Id=="tt200",
+            "Manual refresh bypasses age and replaces stale content");
+        Check(BrowseState.Age(retry,retry.AddMinutes(12))=="Updated 12 min ago","Visible relative age");
+
+        bool fail = false;
+        using var sparse = new Network(new Handler(req =>
+        {
+            var path = req.RequestUri!.AbsolutePath;
+            if (fail && path.Contains("skip=")) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            if (fail) return MockTorBox.Json(new { metas=new[] { new {id="tt5",name="Replacement",year=2024,genres=new[]{"Drama"}} },hasMore=true });
+            var a = new {id="tt3",name="A",year=2024,genre=new[]{"Drama"}};
+            return path switch
+            {
+                "/catalog/movie/year/genre=2024.json" => MockTorBox.Json(new { metas = new[] {
+                    new {id="tt1",name="Comedy",year=2024,genre=new[]{"Comedy"}},new {id="tt2",name="Earlier",year=2023,genre=new[]{"Drama"}}
+                },hasMore=true }),
+                "/catalog/movie/year/genre=2024&skip=2.json" => MockTorBox.Json(new { metas = new[]{a,a},hasMore=true }),
+                "/catalog/movie/year/genre=2024&skip=4.json" => MockTorBox.Json(new { metas = new[]{a,new {id="tt4",name="B",year=2024,genre=new[]{"Drama"}}},hasMore=false }),
+                _ => throw new UserError("Cursor does not match source rows")
+            };
+        }));
+        var list = new CatalogListing(new(Kind.Movie,Genre:"Drama",Year:2024));
+        var pages = new Catalog(sparse);
+        await list.Load(pages,launch,default);
+        Check(list.Page.Films.Single().Name=="A" && list.Page.Count==4 && list.Page.HasMore,"Keep looking after empty filtered page");
+        await list.Load(pages,launch,default,true);
+        Check(list.Page.Films.Select(f => f.Name).SequenceEqual(["A","B"]) && list.Page.Count==6 && !list.Page.HasMore,
+            "Paginate using raw counts and deduplicate");
+        await list.Load(pages,launch,default);
+        Check(list.Page.Count==6 && list.Error==null,"Refresh previous depth");
+        fail = true;
+        await list.Load(pages,launch.AddMinutes(1),default);
+        Check(list.Page.Count==6 && list.Page.Films.First().Name=="A" && list.Error!=null && list.LastSuccess==launch,
+            "Failure on a later page keeps previous results and last success");
+    }
+
     private static void LocalPlayback(string folder)
     {
         Directory.CreateDirectory(folder);
@@ -114,6 +225,12 @@ internal static class Offline
         var ten=Import("Night.Shift.S18E10.mkv");
         var two=Import("Night Shift/Season 18/E02.mp4");
         var one=Import("unlabeled.mkv",new(show,new(18,1,"Pilot")));
+        Check(one.Matches("pIlOt") && one.Matches("s18e01") && one.Matches("unlabeled") && !one.Matches("s18e02"),
+            "Local search includes episode titles, codes, and filenames");
+        Check(ten.Matches("night shift"),"Local search finds a normalized import");
+        var paused=new Movie { Path=one.Path, Position=45 };
+        var watched=new Movie { Path=two.Path, Finished=true };
+        Check(MediaSort.Relevance.Videos([watched,ten,paused]).SequenceEqual([paused,ten,watched]),"Resume matches appear first in local search");
         var other=Import("Night_Shift.3x05.mkv");
         var special=Import("Night Shift Season 0 Episode 2.mp4");
         var movie=Import("Night.Shift.S18E01.mp4",new(new Film("tt222",Kind.Movie,"Night Shift")));
@@ -159,6 +276,85 @@ internal static class Offline
         File.WriteAllText(store.FilePath,JsonSerializer.Serialize(new { Folder=folder, Movies=new[] {new { Path=one.Path, Position=20 }} }));
         var old=store.Load();
         Check(old.PlayQueue.Count == 0 && old.Movies.Single().Resume && old.Movies[0].Id != Guid.Empty,"Libraries from before 1.2 keep progress with an empty queue");
+    }
+
+    private static async Task SortingAndRemoval(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        using var network=new Network(new Handler(_ => MockTorBox.Json(new { metas = new[] {
+            new { id="tt1", name="Part 10", releaseInfo="2024", released="2024-10-01T00:00:00.000Z", imdbRating="9.8" }
+        }})));
+        var store=new LibraryStore(folder);
+        var session=new Session(network,store,new Memory());
+        var state=session.Library;
+        var late=(await session.Catalog.Browse(Kind.Movie)).Single();
+        var early=new Film("tt2",Kind.Movie,"part 2","2024","10",Released:Film.ReleaseDay("2024-02-29"));
+        var unknown=new Film("tt3",Kind.Archive,"Alpha","N/A","0");
+        var series=new Film("tt4",Kind.Series,"Series","1998–2026","—");
+        Film[] all=[late,unknown,series,early];
+        Check(late.Released == new DateOnly(2024,10,1) && early.Released != null && Film.ReleaseDay("2023-02-29")==null,"Read the actual release day, reject invalid dates");
+        Check(MediaSort.Newest.Titles(all[..3]).SequenceEqual([late,series,unknown]),"Sort first page by premiere");
+        Check(MediaSort.Newest.Titles(all).SequenceEqual([late,early,series,unknown]),"Merge later pages by date");
+        Check(MediaSort.Oldest.Titles(all).SequenceEqual([series,early,late,unknown]),"Unknown dates last both directions");
+        Check(MediaSort.Title.Titles(all).SequenceEqual([unknown,early,late,series]),"Natural title order");
+        Check(MediaSort.ReverseTitle.Titles(all).SequenceEqual([series,late,early,unknown]),"Reverse natural title order");
+        Check(MediaSort.Rating.Titles(all).SequenceEqual([early,late,unknown,series]),"Numeric ratings, missing last");
+        Check(MediaSort.Popular.Titles(all).SequenceEqual(all) && MediaSort.Relevance.Titles(all).SequenceEqual(all),"Keep provider order");
+        state.SortOrders["Movies"]="Newest";
+        state.SortOrders["Watchlist"]="Title";
+        state.SortOrders["Library"]="Size";
+        state.SortOrders["Search"]="Size";
+        state.Watchlist.AddRange(all);
+        store.Save(state);
+        var restored=store.Load();
+        Check(restored.OrderFor(SortSection.Movies)==MediaSort.Newest && restored.OrderFor(SortSection.Shows)==MediaSort.Popular &&
+            restored.OrderFor(SortSection.Library)==MediaSort.Size && restored.OrderFor(SortSection.Watchlist)==MediaSort.Title &&
+            restored.OrderFor(SortSection.Search)==MediaSort.Relevance,"Persist independent choices and reject unrelated orders");
+        Check(restored.Watchlist[0].Released==late.Released,"Watchlist stores exact release day without reordering");
+
+        Movie Import(string name,Selection? selection=null)
+        {
+            var path=Path.Combine(folder,name);
+            File.WriteAllText(path,"video");
+            return state.Import(path,selection);
+        }
+        var film=Import("Film.1920x1080.mp4");
+        var ten=Import("Ten.mkv",new(series,new(1,10)));
+        var two=Import("Two.mkv",new(series,new(1,2)));
+        var last=Import("Late (2021).mkv");
+        var first=Import("Early.1997.1080p.mp4");
+        var entries=LocalLibrary.Group(state.Movies);
+        Check(MediaSort.Newest.Entries(entries).Select(e => e.Name).SequenceEqual(["Late (2021)","Series","Early.1997.1080p","Film.1920x1080"]),"Filename year and show grouping");
+        Check(MediaSort.Oldest.Entries(entries).First().Movies[0]==first && MediaSort.Size.Entries(entries).First().IsShow,"Earliest release and combined season size");
+        state.QueueSeason(entries.Single(e => e.IsShow).Seasons[0]);
+        two.Position=42;
+        Check(state.QueuedMovies().SequenceEqual([two,ten]),"Sorting leaves season playback in order");
+        var target=new LibraryRemoval(two);
+        var subtitle=Path.ChangeExtension(two.Path,"srt");
+        File.WriteAllText(subtitle,"subtitle");
+        Check(target.CanRecycle,"Confirm a video before recycling");
+        try { session.RemoveMovie(target,_ => throw new OperationCanceledException()); throw new UserError("Unexpected recycle"); }
+        catch (OperationCanceledException) {}
+        try { session.RemoveMovie(target,_ => throw new UnauthorizedAccessException()); throw new UserError("Unexpected recycle"); }
+        catch (UnauthorizedAccessException) {}
+        Check(store.Load().QueuedMovies().First().Position == 42 && File.Exists(two.Path),"Cancellation and errors keep the entry and queue");
+        var bin=Path.Combine(folder,"in-bin");
+        Check(session.RemoveMovie(target,path => File.Move(path,bin)) && !File.Exists(two.Path) && File.Exists(bin),"Recycle one confirmed video");
+        Check(store.Load().PlayQueue.SequenceEqual([ten.Id]) && File.Exists(subtitle) && File.Exists(ten.Path),"Keep subtitle and sibling episode");
+        Check(!session.RemoveMovie(target,_ => throw new Exception("Stale selection")),"Ignore stale confirmation");
+        Check(session.RemoveMovie(new(ten)) && File.Exists(ten.Path) && store.Load().PlayQueue.Count == 0,"Library-only leaves file on PC");
+        var replaced=new LibraryRemoval(last);
+        File.WriteAllText(last.Path,"replacement");
+        await Throws(() => Task.FromResult(session.RemoveMovie(replaced,_ => throw new Exception("Recycled replacement"))),"Changed video");
+        Check(state.Movies.Contains(last) && File.Exists(last.Path),"Keep replacement and library entry");
+        File.Delete(last.Path);
+        Check(!new LibraryRemoval(last).CanRecycle,"Do not recycle a missing file");
+        Directory.CreateDirectory(last.Path);
+        Check(!new LibraryRemoval(last).CanRecycle && session.RemoveMovie(new(last)) && Directory.Exists(last.Path),"Never delete directories");
+        File.Delete(store.FilePath);
+        Directory.CreateDirectory(store.FilePath);
+        Check(!session.RemoveMovie(new(film),_ => throw new Exception("Unsaved recycle")) && File.Exists(film.Path),"Save failure prevents recycling");
+        Check(!session.RemoveMovie(new(film)) && state.Movies.Contains(film),"Undo library-only removal on save failure");
     }
 
     private static async Task Input()
@@ -390,6 +586,8 @@ internal static class Offline
         var plan = scan.Plan("1080p");
         Check(scan.Available("1080p",true)==2 && scan.Available("1080p",false)==3,"Per-quality episode counts");
         var ids=season.Episodes.Select(e => e.Code).ToHashSet();
+        Check(!scan.AlreadySaved && new SeasonSources(season,0,ids,[],[]).AlreadySaved,"Complete seasons are distinguished from partial ones");
+        Check(!new SeasonSources(season,0,[.. ids.Skip(1),"S02E01"],[],[]).AlreadySaved,"Other seasons do not count toward completion");
         Check(plan.CachedOnly && plan.Count==2 && plan.Groups(ids,[]).Count==1,"One create per cached pack");
         Check(plan.Rows.Select(r => r.Status).SequenceEqual(new[] { SeasonStatus.Cached, SeasonStatus.Cached,
             SeasonStatus.NotCached,SeasonStatus.Failed,SeasonStatus.Existing,SeasonStatus.Unavailable }),"Report missing episodes");

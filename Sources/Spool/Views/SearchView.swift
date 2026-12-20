@@ -5,62 +5,119 @@ struct BrowseView: View {
     @Environment(BrowseState.self) private var browse
     let kind: MediaKind
     let columns: Int
-    @State private var genre = ""
-    @State private var titles: [Title] = []
-    @State private var issue: String?
-    @State private var busy = false
-    @State private var more = true
-    @State private var offset = 0
-    @State private var retry = 0
+    private var filter: Binding<BrowseFilter> {
+        @Bindable var browse = browse
+        return kind == .movie ? $browse.movies : $browse.shows
+    }
 
-    private let genres = ["Action", "Adventure", "Animation", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History", "Horror", "Mystery", "Romance", "Sci-Fi", "Thriller", "War", "Western"]
+    private let genres = ["Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary", "Drama", "Family", "Fantasy", "History", "Horror", "Mystery", "Romance", "Sci-Fi", "Sport", "Thriller", "War", "Western"]
 
     var body: some View {
+        let choice = filter.wrappedValue
+        let feeds = browse.calendar.feeds(kind, choice)
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 23) {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 PageHeading(title: kind.name) {
-                    ValueMenu(value: genre.isEmpty ? "All genres" : genre) {
-                        Button("All genres") { genre = "" }
-                        Divider()
-                        ForEach(genres, id: \.self) { item in Button(item) { genre = item } }
+                    if choice.tab == .all {
+                        ValueMenu(value: choice.genre.isEmpty ? "All genres" : choice.genre) {
+                            Button("All genres") { filter.genre.wrappedValue = "" }
+                            Divider()
+                            ForEach(genres, id: \.self) { item in
+                                Button(item) { filter.genre.wrappedValue = item }
+                            }
+                        }.help("Genre")
+                        ValueMenu(value: choice.year.map(String.init) ?? "All years") {
+                            Button("All years") { filter.year.wrappedValue = nil }
+                            Divider()
+                            ForEach(CatalogFeed.years(for: kind, through: browse.calendar.year), id: \.self) { year in
+                                Button(String(year)) { filter.year.wrappedValue = year }
+                            }
+                        }.help("Release year")
+                        SortMenu(section: kind == .movie ? .movies : .shows)
+                    } else if choice.tab == .aired {
+                        ValueMenu(value: choice.latestOnly ? "Latest per show" : "All episodes") {
+                            Picker("Episode view", selection: filter.latestOnly) {
+                                Text("Latest per show").tag(true)
+                                Text("All episodes").tag(false)
+                            }.pickerStyle(.inline)
+                        }.help("Episode view")
                     }
                 }
-                if !titles.isEmpty { PosterGrid(titles: titles, columns: columns) }
-                if let issue {
-                    InlineError(message: issue) { retry += 1 }
-                } else if busy {
-                    if titles.isEmpty { Placeholders(columns: columns) }
-                    else { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
-                } else if titles.isEmpty {
-                    EmptyPanel(icon: "film", title: "No titles found", description: "Try a different genre.")
-                } else if more {
-                    Button("Load more") { offset = titles.count }.buttonStyle(ActionStyle()).frame(maxWidth: .infinity)
+                HStack(spacing: 8) {
+                    ForEach(BrowseTab.allCases, id: \.self) { tab in
+                        if tab != .aired || kind == .series {
+                            ChoicePill(title: tab.rawValue, selected: choice.tab == tab) {
+                                filter.tab.wrappedValue = tab
+                            }
+                        }
+                    }
+                    Spacer()
+                    if choice.tab != .all {
+                        Text(choice.tab == .aired ? "Last 30 days" : "Last 90 days")
+                            .font(.system(size: 13)).foregroundStyle(Color.muted)
+                    }
                 }
-            }.padding(.horizontal, 32).padding(.bottom, 36)
+                CatalogGrid(feeds: feeds, tab: choice.tab, columns: columns)
+            }.padding(.horizontal, SpoolLayout.inset).padding(.bottom, 36)
         }
-        .id(genre)
-        .onChange(of: genre) { _, _ in offset = 0 }
-        .task(id: "\(genre)-\(offset)-\(retry)") {
-            busy = true
-            issue = nil
-            let current = genre
-            let start = offset
-            let home = kind == .movie ? browse.movies : browse.shows
-            if start == 0 { titles = [] }
-            do {
-                let batch: [Title]
-                if current.isEmpty && start == 0 && !home.isEmpty { batch = home }
-                else { batch = try await model.catalog.browse(kind, genre: current, skip: start) }
-                try Task.checkCancellation()
-                let existing = Set(titles.map(\.key))
-                let unique = batch.filter { !existing.contains($0.key) }
-                titles.append(contentsOf: unique)
-                more = !unique.isEmpty && batch.count >= 25
-            } catch {
-                guard !Task.isCancelled else { return }
-                issue = HTTP.friendly(error)
+        .id(choice)
+        .onChange(of: choice, initial: true) { _, _ in
+            Task { await browse.refresh(model.catalog) }
+        }
+    }
+}
+
+struct CatalogGrid: View {
+    @Environment(AppModel.self) private var model
+    @Environment(BrowseState.self) private var browse
+    let feeds: [CatalogFeed]
+    let tab: BrowseTab
+    let columns: Int
+    var preview = false
+    @State private var episodeLimit = 48
+
+    var body: some View {
+        let lists = feeds.compactMap { browse.listings[$0] }
+        let loading = lists.count < feeds.count || lists.contains { $0.loading }
+        let failed = lists.first { $0.problem != nil }
+        let titles = tab == .aired ? [] : browse.titles(feeds, tab: tab)
+        let aired = tab == .aired ? browse.episodes(onePerShow: preview || browse.shows.latestOnly) : []
+        let empty = titles.isEmpty && aired.isEmpty
+        let order: MediaSort = tab == .releases ? .newest :
+            preview ? .popular : model.sortOrder(for: feeds.first?.kind == .movie ? .movies : .shows)
+        if !aired.isEmpty {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), spacing: SpoolLayout.posterGap, alignment: .top), count: columns),
+                      alignment: .leading, spacing: 24) {
+                ForEach(aired.prefix(preview ? columns : episodeLimit)) { item in
+                    PosterCard(title: item.show, airing: item)
+                }
             }
-            busy = false
+        } else if !titles.isEmpty {
+            PosterGrid(titles: titles, columns: columns, firstRowOnly: preview, order: order)
+        }
+        if loading {
+            if empty { Placeholders(columns: columns) }
+            else if !preview { ProgressView().controlSize(.small).frame(maxWidth: .infinity) }
+        } else if let failed, let message = failed.problem {
+            InlineError(message: message) { Task { await failed.retry(model.catalog) } }
+        } else {
+            if empty {
+                Text(tab == .all ? "No matches in these results. Try another year or genre." :
+                     tab == .aired ? "No episodes aired in the last 30 days in these results." :
+                     "No dated releases in the last 90 days in these results.")
+                    .foregroundStyle(Color.soft)
+            }
+            if !preview {
+                let next = lists.first { $0.page.hasMore && (tab != .releases || $0.feed.year != nil) }
+                if aired.count > episodeLimit || next != nil {
+                    Button("Load more") {
+                        if aired.count <= episodeLimit, let next {
+                            Task { await next.load(model.catalog, now: .now, more: true) }
+                        }
+                        if tab == .aired { episodeLimit += 48 }
+                    }.buttonStyle(ActionStyle()).frame(maxWidth: .infinity)
+                }
+            }
         }
     }
 }
@@ -77,12 +134,21 @@ struct SearchView: View {
     private var source: SourceInput? { try? SourceInput.parse(term) }
     private var visible: [MediaKind] { filter.map { [$0] } ?? MediaKind.allCases }
     private var local: [LocalMovie] {
-        model.state.movies.filter { $0.title.localizedCaseInsensitiveContains(term) || $0.path.lastPathComponent.localizedCaseInsensitiveContains(term) }
+        let matches = model.state.movies.filter { $0.matches(term) }
+        let order = model.sortOrder(for: .search)
+        if order == .relevance {
+            return matches.sorted {
+                if $0.canResume != $1.canResume { return $0.canResume }
+                if $0.finished != $1.finished { return !$0.finished }
+                return ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast)
+            }
+        }
+        return order.ordered(matches, name: \.title, title: \.selection.title)
     }
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 22) {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 if let source {
                     EmptyPanel(icon: "link", title: "Add this \(source.typeName.lowercased())",
                                description: "Review the source and your save options before sending it to TorBox.",
@@ -94,21 +160,22 @@ struct SearchView: View {
                                description: "Use a valid magnet or web link without embedded login details. To open a local file, press ⌘O.",
                                button: "Add link") { model.panel = .add(nil) }
                 } else {
-                    PageHeading(title: "Search results") { EmptyView() }
+                    PageHeading(title: "Search results") { SortMenu(section: .search) }
                     HStack(spacing: 8) {
                         ChoicePill(title: "All", selected: filter == nil) { filter = nil }
                         ForEach(MediaKind.allCases, id: \.self) { kind in
                             ChoicePill(title: kind.name, selected: filter == kind) { filter = kind }
                         }
                     }
-                    if filter == nil && !local.isEmpty {
+                    let local = filter == nil ? self.local : []
+                    if !local.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
-                            SectionHeading(title: "On My Mac")
-                            ForEach(local.prefix(3)) { movie in
-                                Button { model.play(movie) } label: {
-                                    Label(movie.title, systemImage: "play.circle.fill").font(.headline).lineLimit(1)
-                                }.buttonStyle(ActionStyle(.plain))
-                            }
+                            SectionHeading(title: "On My Mac", count: local.count, action: local.count > 3 ? {
+                                let query = term
+                                model.navigate(.library)
+                                model.libraryFilter = query
+                            } : nil)
+                            ForEach(local.prefix(3)) { movie in LocalSearchRow(movie: movie) }
                         }
                     }
                     ForEach(visible, id: \.self) { kind in
@@ -120,7 +187,7 @@ struct SearchView: View {
                         }
                     }
                 }
-            }.padding(.horizontal, 32).padding(.bottom, 38)
+            }.padding(.horizontal, SpoolLayout.inset).padding(.bottom, 38)
         }
         .id(term)
         .task(id: "\(retry)-\(term)") { await search() }
@@ -136,7 +203,7 @@ struct SearchView: View {
                 } else if loading.contains(kind) {
                     ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 56)
                 } else {
-                    PosterGrid(titles: found, columns: columns, firstRowOnly: filter == nil)
+                    PosterGrid(titles: found, columns: columns, firstRowOnly: filter == nil, order: model.sortOrder(for: .search))
                 }
             }
         }
@@ -164,5 +231,35 @@ struct SearchView: View {
                 failures[kind] = error
             }
         }
+    }
+}
+
+private struct LocalSearchRow: View {
+    @Environment(AppModel.self) private var model
+    let movie: LocalMovie
+    var body: some View {
+        let episode = LocalLibrary.identify(movie)
+        let name = episode?.0 ?? movie.title
+        let subtitle = [episode?.1.label, movie.path.pathExtension.uppercased(), Format.bytes(movie.bytes)]
+            .compactMap { $0 }.joined(separator: "  ·  ")
+        HStack(spacing: 15) {
+            LocalThumbnail(movie: movie).frame(width: 88, height: 50)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            VStack(alignment: .leading, spacing: 5) {
+                Text(name).font(.system(size: 15, weight: .semibold))
+                Text(subtitle).font(.system(size: 13)).foregroundStyle(Color.soft)
+            }.lineLimit(1).help(movie.playbackTitle)
+            Spacer(minLength: 0)
+            if movie.canResume {
+                VStack(spacing: 6) {
+                    Text(movie.remainingLabel).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
+                    WatchProgress(value: movie.progress)
+                }.frame(width: 105)
+            }
+            Button { model.play(movie) } label: {
+                Label(movie.canResume ? "Resume" : "Play", systemImage: "play.fill")
+            }.buttonStyle(ActionStyle(movie.canResume ? .primary : .secondary, compact: true))
+                .fixedSize().accessibilityLabel("\(movie.canResume ? "Resume" : "Play") \(movie.playbackTitle)")
+        }.padding(.trailing, 6).plate(padding: 10)
     }
 }

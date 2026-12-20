@@ -136,7 +136,7 @@ import ScreenCaptureKit
                 movie.position = 0
                 model.play(movie)
                 try await capture("mkv", delay: 2300)
-                guard let engine = player, engine.loaded, engine.failure == nil, engine.current > 0,
+                guard let engine = player, engine.muted, engine.loaded, engine.failure == nil, engine.current > 0,
                       engine.audioTracks.count == 2, engine.subtitleTracks.count >= 7 else {
                     throw SpoolError("Failed to decode multiple tracks")
                 }
@@ -171,7 +171,14 @@ import ScreenCaptureKit
                 guard let movie = model.state.movies.first(where: { $0.path == video }) else { throw SpoolError("Provide trailer.mp4 for player checks.") }
                 model.play(movie)
                 try await capture("player", delay: 2500)
+                guard let engine = player, engine.muted, engine.loaded, engine.failure == nil, engine.current > 0 else {
+                    throw SpoolError("The MP4 player failed to start.")
+                }
+                let position = engine.current
                 try await capture("player-next", delay: 3300)
+                guard engine.failure == nil, engine.current > position else {
+                    throw SpoolError("The MP4 player stopped advancing.")
+                }
                 model.playing = nil
                 try await capture("resume")
             }

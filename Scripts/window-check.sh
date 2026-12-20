@@ -4,6 +4,9 @@ cd "$(dirname "$0")/.."
 mode="$1"
 ./Scripts/build.sh --debug
 dir="$PWD/.build/qa"
+# Exercise the same executable-memory restrictions as a provisioned Mac build.
+codesign --force --sign - --options runtime --timestamp=none "$dir/Spool.app"
+codesign --verify --strict "$dir/Spool.app"
 if [[ "$mode" == "all" || "$mode" == "play" ]] && [[ ! -s "$dir/trailer.mp4" ]]; then
     curl -fsSL --max-time 90 https://media.w3.org/2010/05/bunny/trailer.mp4 -o "$dir/trailer.mp4"
 fi

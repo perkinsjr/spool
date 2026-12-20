@@ -40,6 +40,16 @@ Already have videos? Drag them into Spool. **Local playback works without a TorB
 
 Spool recognizes `Show.S18E02.mkv`, `Show.18x02.mp4`, and `Show/Season 18/E02.mp4`. Episode 2 comes before episode 10, duplicate copies play once per season, and your files stay where you put them.
 
+**Already downloaded it?** Search for a title, episode name, or episode code like `S18E03`. Spool shows local matches first, with time left on videos you’ve started. Use **Find a video** in your local library to search just this device, or **Filter watchlist** to narrow your saved titles.
+
+**What came out this week?** Open **New releases** in Movies or TV Shows to see premieres from the past 90 days. For a show that’s already running, choose **TV Shows → Recently aired**. Pick a card to open that episode, or switch from **Latest per show** to **All episodes** to catch up on the past 30 days.
+
+**How fresh is the list?** Discover draws Spotlight from popular movies and shows. Spool checks Cinemeta when you open the app and every four hours. Click the refresh arrow beside **Updated** to check again. The time tells you when Spool last fetched the listings. Cinemeta can take longer to reflect a release.
+
+**In the mood for a classic?** Open **Movies → All titles**, choose a year and genre, then pick **Release date · Oldest**. You can also sort by newest release, title in either direction, or highest rating. Spool remembers a separate choice for Movies, TV Shows, search results, Watchlist, and your local library. **Load more** sorts the next batch together with the titles already on screen.
+
+**Finished watching?** Open a video’s **… → Remove from library** menu. **Remove Only** keeps the file. **Move to Trash** on Mac or **Move to Recycle Bin** on Windows removes the video from your device as well. Both choices clear its playback progress and queue entry. Other episodes, separate subtitles, and TorBox downloads stay put.
+
 ## Get something to watch
 
 **Try a movie without signing in.** Search for *Big Buck Bunny* (2008), choose the **W3C** source, and save it directly. Or bring a video you already have with <kbd>⌘</kbd> + <kbd>O</kbd> on Mac or <kbd>Ctrl</kbd> + <kbd>O</kbd> on Windows.
@@ -80,7 +90,7 @@ Press <kbd>Space</kbd> to pause, <kbd>←</kbd> or <kbd>→</kbd> to jump ten se
 <details>
 <summary><strong>Where do my files and progress go?</strong></summary>
 
-New downloads go to `~/Movies/Spool` on Mac or **Videos → Spool** on Windows. Change the folder in **Settings**. Removing a video from your library leaves the original on disk. Watchlists, playback positions, and queues are saved on each device.
+New downloads go to `~/Movies/Spool` on Mac or **Videos → Spool** on Windows. Change the folder in **Settings**. Watchlists, playback positions, queues, and sort preferences are saved on each device.
 
 </details>
 

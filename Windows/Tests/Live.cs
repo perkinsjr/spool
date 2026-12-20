@@ -9,6 +9,34 @@ internal static class Live
         if (!ok) throw new UserError("Failed " + test);
         Console.WriteLine($"PASS  {test}");
     }
+    public static async Task Discovery()
+    {
+        using var network = new Network();
+        var catalog = new Catalog(network);
+        var browse = new BrowseState();
+        await browse.Refresh(catalog,DateTimeOffset.Now,default);
+        Expect(!browse.Status(browse.Calendar.Home).Failed && !browse.Spotlight.SequenceEqual(Film.Spotlight),"Live Spotlight and catalog");
+        foreach (var kind in new[]{ Kind.Movie,Kind.Series })
+        {
+            var feeds = browse.Calendar.Feeds(kind,new(BrowseTab.Releases));
+            var fresh = browse.Calendar.NewTitles(browse.Lists(feeds).SelectMany(l => l.Page.Films)).ToArray();
+            Expect(fresh.Length > 0,$"{fresh.Length} new {kind} titles");
+            var feed = new CatalogFeed(kind,Genre:"Drama",Year:2024);
+            var list = new CatalogListing(feed);
+            await list.Load(catalog,browse.Now,default);
+            int before = list.Page.Count;
+            await list.Load(catalog,browse.Now,default,more:true);
+            Expect(list.Page.Count > before && list.Page.Films.Length > 0 && list.Page.Films.All(feed.Matches) &&
+                list.Page.Films.DistinctBy(f => f.Id).Count()==list.Page.Films.Length,$"2024 drama {kind} pagination and filtering");
+        }
+        var entries = browse.Lists(browse.Calendar.Feeds(Kind.Series,new(BrowseTab.Aired))).SelectMany(l => l.Page.Episodes);
+        var aired = DiscoveryCalendar.RecentlyAired(entries,browse.Now,false).ToArray();
+        Expect(aired.Length > 0,$"{aired.Length} aired episodes");
+        var latest = aired.First();
+        var detail = await catalog.Details(latest.Show,default);
+        Expect(detail.Episodes.Any(e => e.Code == latest.Episode.Code),"Latest episode appears in live show details");
+    }
+
     public static async Task Cdn(string folder)
     {
         using var network = new Network();

@@ -7,23 +7,30 @@ internal sealed partial class MainWindow
         if (session.Account == null) { SignIn(() => DownloadSeason(season)); return; }
         static string EpisodesText(int count) => count == 1 ? "1 episode" : $"{count} episodes";
         var poster = art.Picture(season.Title.Poster,6);
-        poster.Width = 44; poster.Height = 65;
-        var summary = Columns("Auto,*",13,poster,Stack(5,Txt(season.Title.Name,16,Ink,SemiBold,true,2),
-            Txt(Format.Join(season.Name,EpisodesText(season.Episodes.Length)),13,Soft)));
+        poster.Width = 44; poster.Height = 66;
+        var info = Columns("Auto,*",15,poster,Stack(6,Display(season.Title.Name,18,2),
+            Txt(Format.Join(season.Name,EpisodesText(season.Episodes.Length)),13,Soft)).StartAt());
+        var summary = Box(Layers(Backdrop(season.Title,true),info.MarginOf(12,12,12,12)),Bg,0,14,Hairline);
+        summary.ClipToBounds=true;
         string? quality = null;
         var only = new CheckBox { Content="Cached only", IsChecked=true }.Named("Cached only");
         var automatic = new CheckBox { Content="Save to this PC when ready", IsChecked=State.Automatic }.Named("Save to this PC when ready");
         var hint = Txt("",13,Soft,Normal,true);
         var preview = new Border();
         var buttons = SeasonSources.Qualities.Select(value => Btn(value,() => { })).ToArray();
-        foreach (var button in buttons) button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        foreach (var button in buttons)
+        {
+            button.HorizontalAlignment=HorizontalAlignment.Stretch;
+            button.Height=56;
+            button.Padding=new Thickness(5,7);
+        }
         var choose = Stack(10,Txt("Choose video quality",14,Ink,SemiBold),Columns("*,*,*,*",9,buttons),Stack(2,only,hint));
         var options = Stack(16,choose,preview,automatic);
         var actions = new Border();
         var panel = Stack(17,summary,options,actions);
         SeasonSources? scan = null;
         bool stopping = false;
-        var ct = Modal("Download season",panel,550,buttons[0]);
+        var ct = Modal("Download season",panel,560,buttons[0]);
 
         void Review()
         {
@@ -35,12 +42,15 @@ internal sealed partial class MainWindow
                 var label = SeasonSources.Qualities[i];
                 bool selected = label == quality;
                 buttons[i].Classes.Set("primary",selected);
-                var content = Stack(2,Txt(label,13,selected ? Dark : Ink,SemiBold).Centered());
+                var content = Stack(4,Txt(label,15,selected ? Dark : Ink,Bold).Centered());
                 if (scan != null)
                 {
                     string suffix = cachedOnly ? "cached" : "available";
-                    content.Children.Add(Txt($"{scan.Available(label,cachedOnly)} {suffix}",11,selected ? Dark : Soft,Medium).Centered());
+                    int count=scan.Available(label,cachedOnly);
+                    content.Children.Add(Txt($"{count} {suffix}",12,selected ? Dark : count > 0 ? Good : Dim,Medium).Centered());
+                    Avalonia.Automation.AutomationProperties.SetHelpText(buttons[i],$"{count} {suffix}");
                 }
+                else Avalonia.Automation.AutomationProperties.SetHelpText(buttons[i],"");
                 buttons[i].Content = content;
             }
             var plan = quality == null ? null : scan?.Plan(quality,cachedOnly);
@@ -63,8 +73,8 @@ internal sealed partial class MainWindow
                         _ => ("No match",Gold)
                     };
                     var line = Columns("Auto,*,Auto",10,Txt(row.Episode.Code,12.5,Soft,Medium),
-                        Txt(row.Episode.Name,12.5,Ink),Txt(text,12.5,color,Medium)).Hint(row.Release?.Name);
-                    line.Height = 29;
+                        Txt(row.Episode.Name,12.5,Ink),Chip(text,color,color == Good ? Brush("#12372D") : Raised)).Hint(row.Release?.Name);
+                    line.Height = 32;
                     rows.Children.Add(line);
                 }
                 var list = Scroll(rows.MarginOf(0,0,12,0));
@@ -72,7 +82,9 @@ internal sealed partial class MainWindow
                 preview.Child = Stack(7,Columns("*,Auto",10,Txt(heading,13,Ink,SemiBold),
                     Tool("refresh","Check again",() => _ = Scan())),Box(list,Bg,10,9));
             }
-            else if (scan != null) preview.Child = Copy("Choose a quality to see which episodes are available.");
+            else if (scan != null) preview.Child = scan.AlreadySaved
+                ? Row(7,IconOf("check",17,Good),Txt("All episodes are saved or in Downloads",14,Good))
+                : Copy("Choose a quality to review the episodes.");
             bool save = automatic.IsChecked == true;
             var labelText = (save ? "Download " : "Add ") + (plan?.Count > 0 ? EpisodesText(plan.Count) : "episodes");
             var submit = Btn(labelText,() => { if (plan != null) _ = Submit(plan,save); },save ? "download" : "cloud","primary");

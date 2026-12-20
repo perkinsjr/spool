@@ -31,13 +31,7 @@ struct DownloadsView: View {
                                selected: !model.showingTransfers) { model.showingTransfers = false; model.activityFilter = "" }
                     Spacer(minLength: 5)
                     if (model.showingTransfers && !model.transfers.isEmpty) || (!model.showingTransfers && model.profile != nil) {
-                        HStack(spacing: 7) {
-                            Image(systemName: "line.3.horizontal.decrease").foregroundStyle(Color.muted)
-                            TextField("Filter downloads", text: $model.activityFilter).textFieldStyle(.plain)
-                            if !model.activityFilter.isEmpty {
-                                GlyphButton(symbol: "xmark", help: "Clear", size: 20) { model.activityFilter = "" }
-                            }
-                        }.padding(.horizontal, 11).frame(width: 195, height: 32).background(Color.plate, in: RoundedRectangle(cornerRadius: 9))
+                        FilterField(text: $model.activityFilter, prompt: "Filter downloads").frame(width: 195)
                     }
                     if !model.showingTransfers && model.profile != nil {
                         if model.refreshing { ProgressView().controlSize(.small).frame(width: 32, height: 32) }
@@ -50,7 +44,7 @@ struct DownloadsView: View {
                 }
                 if model.showingTransfers { transfers }
                 else { cloud }
-            }.padding(.horizontal, 32).padding(.bottom, 36)
+            }.padding(.horizontal, SpoolLayout.inset).padding(.bottom, 40)
         }
         .alert("Cancel this transfer?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
             Button("Keep downloading", role: .cancel) {}
@@ -117,7 +111,9 @@ struct DownloadsView: View {
             if model.cloud.isEmpty && !model.refreshing && model.cloudProblem == nil {
                 EmptyPanel(icon: "shippingbox", title: "No files on TorBox", description: "Your torrents and web downloads will appear here.", button: "Add link") { model.panel = .add(nil) }
             } else if filteredCloud.isEmpty && !model.activityFilter.isEmpty { noMatch }
-            ForEach(filteredCloud) { item in CloudRow(item: item) }
+            LazyVStack(spacing: 12) {
+                ForEach(filteredCloud) { item in CloudRow(item: item) }
+            }
             if model.hasMore {
                 Button("Load older downloads") {
                     model.pageSize += 100
@@ -132,6 +128,23 @@ struct DownloadsView: View {
     }
 }
 
+private struct TransferArtwork: View {
+    let title: Title?
+    var icon: String
+    var tint: Color
+    var body: some View {
+        if let title {
+            Artwork(url: title.poster).frame(width: 50, height: 74)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.rule))
+        } else {
+            Image(systemName: icon).font(.system(size: 22, weight: .medium)).foregroundStyle(tint)
+                .frame(width: 50, height: 50)
+                .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}
+
 private struct CloudRow: View {
     @Environment(AppModel.self) private var model
     @State private var confirmation: (item: CloudItem, session: UUID)?
@@ -139,30 +152,43 @@ private struct CloudRow: View {
     private var tracked: PendingSave? { model.pending.first { $0.item == item.id } }
     private var videos: [CloudFile] { item.files.filter(\.isPlayable) }
     private var single: CloudFile? { videos.count == 1 ? videos.first : nil }
+    private var color: Color { item.ready ? .positive : (item.stopped ? .red : .orangeRed) }
+    private var status: String { item.ready && !item.files.contains(where: \.canSave) ? "No supported media" : item.status }
+    private var metadata: String {
+        var parts = [item.id.kind.label]
+        if item.size > 0 { parts.append(Format.bytes(item.size)) }
+        if item.ready && !videos.isEmpty { parts.append("\(videos.count) video\(videos.count == 1 ? "" : "s")") }
+        if !item.ready && !item.stopped {
+            if item.speed > 0 { parts.append("\(Format.bytes(item.speed))/s") }
+            if tracked?.automatic == true { parts.append("Auto-save on") }
+        }
+        return parts.joined(separator: "  ·  ")
+    }
+
     var body: some View {
-        HStack(spacing: 15) {
-            Image(systemName: item.id.kind == .torrent ? "arrow.down.circle" : "link")
-                .font(.system(size: 19, weight: .medium)).foregroundStyle(item.ready ? Color.positive : .soft)
-                .frame(width: 43, height: 43).background(Color.raised, in: RoundedRectangle(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 7) {
-                Text(item.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle).help(item.name)
+        HStack(spacing: 16) {
+            TransferArtwork(title: tracked?.selection.title,
+                            icon: item.id.kind == .torrent ? "shippingbox" : "link", tint: color)
+            VStack(alignment: .leading, spacing: 9) {
+                Text(item.name).font(.system(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.middle).help(item.name)
                 HStack(spacing: 10) {
-                    Text(item.status).foregroundStyle(item.ready ? Color.positive : item.stopped ? .orange : .soft)
-                    Text(item.id.kind.label)
-                    if item.size > 0 { Text(Format.bytes(item.size)) }
-                    if item.ready {
-                        if item.files.contains(where: \.canSave) {
-                            Text("\(videos.count) video\(videos.count == 1 ? "" : "s")")
-                        } else { Text("No supported media") }
-                    } else if !item.stopped {
+                    HStack(spacing: 5) {
+                        Image(systemName: item.ready ? "checkmark.circle.fill" : (item.stopped ? "exclamationmark.circle" : "arrow.down.circle"))
+                        Text(status)
+                    }.font(.system(size: 12, weight: .semibold)).foregroundStyle(color)
+                        .padding(.vertical, 4).padding(.horizontal, 8)
+                        .background(color.opacity(0.1), in: Capsule()).lineLimit(1)
+                    Text(metadata).font(.system(size: 12.5)).foregroundStyle(Color.soft).lineLimit(1)
+                        .truncationMode(.middle).help(metadata).layoutPriority(-1)
+                }
+                if !item.ready && !item.stopped {
+                    HStack(spacing: 13) {
+                        DownloadBar(value: item.progress)
                         Text(item.progress, format: .percent.precision(.fractionLength(0)))
-                        if item.speed > 0 { Text("\(Format.bytes(item.speed))/s") }
-                        if tracked?.automatic == true { Text("Auto-save on").foregroundStyle(Color.orangeRed) }
+                            .font(.system(size: 13, weight: .semibold)).monospacedDigit()
                     }
-                }.font(.system(size: 12)).foregroundStyle(Color.muted).lineLimit(1)
-                if !item.ready && !item.stopped { DownloadBar(value: item.progress) }
-            }
-            Spacer(minLength: 2)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
             if model.deleting.contains(item.id) {
                 ProgressView().controlSize(.small).frame(width: 32, height: 32)
             } else if item.ready {
@@ -173,12 +199,14 @@ private struct CloudRow: View {
                 }
                 if let single, item.files.count == 1 {
                     if model.downloaded(item, single) == nil && !model.queued(item, single) {
-                        Button("Save to Mac") { model.saveFiles([single], from: item) }
-                            .buttonStyle(ActionStyle(.secondary, compact: true))
+                        Button { model.saveFiles([single], from: item) } label: {
+                            Label("Save to Mac", systemImage: "arrow.down.to.line")
+                        }.buttonStyle(ActionStyle(.primary, compact: true)).fixedSize()
                     }
                 } else if item.files.contains(where: \.canSave) {
-                    Button("Choose files") { model.panel = .files(item.id) }
-                        .buttonStyle(ActionStyle(.secondary, compact: true))
+                    Button { model.panel = .files(item.id) } label: {
+                        Label("Choose files", systemImage: "folder")
+                    }.buttonStyle(ActionStyle(.secondary, compact: true)).fixedSize()
                 }
             }
             if tracked != nil && !model.deleting.contains(item.id) {
@@ -186,7 +214,7 @@ private struct CloudRow: View {
                     Button("Stop tracking on this Mac") { model.stopTracking(item.id) }
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 22, height: 28)
-                }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("Tracking options")
             }
             if !model.deleting.contains(item.id) {
                 GlyphButton(symbol: "trash", help: "Delete from TorBox", tint: .soft) {
@@ -236,11 +264,10 @@ private struct TransferRow: View {
     private var value: TransferProgress { model.progress[transfer.id] ?? TransferProgress(received: 0, total: transfer.expectedSize, speed: 0) }
     var body: some View {
         HStack(spacing: 16) {
-            if let title = transfer.selection.title {
-                Artwork(url: title.poster).frame(width: 52, height: 78).clipShape(RoundedRectangle(cornerRadius: 7))
-            }
+            TransferArtwork(title: transfer.selection.title, icon: "arrow.down.to.line",
+                            tint: transfer.phase == .downloading ? .orangeRed : .muted)
             VStack(alignment: .leading, spacing: 8) {
-                Text(transfer.selection.displayName ?? transfer.filename).font(.headline).lineLimit(1).truncationMode(.middle)
+                Text(transfer.selection.displayName ?? transfer.filename).font(.system(size: 15, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     .help(transfer.filename)
                 DownloadBar(value: value.fraction, color: transfer.phase == .downloading ? .orangeRed : .muted)
                 HStack(spacing: 10) {
@@ -255,7 +282,8 @@ private struct TransferRow: View {
                     } else if let problem = transfer.problem {
                         Text(problem).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text(transfer.phase.rawValue.capitalized)
+                        Text(transfer.phase.rawValue.capitalized).fontWeight(.semibold)
+                            .foregroundStyle(transfer.phase == .downloading ? Color.orangeRed : .soft)
                         if value.received > 0 { Text(Format.bytes(value.received) + (value.total > 0 ? " of \(Format.bytes(value.total))" : "")) }
                         if value.speed > 0 && transfer.phase == .downloading {
                             Text("\(Format.bytes(Int64(value.speed)))/s")
@@ -266,7 +294,7 @@ private struct TransferRow: View {
                         Spacer()
                         if value.total > 0 { Text(value.fraction, format: .percent.precision(.fractionLength(0))) }
                     }
-                }.foregroundStyle(Color.soft).font(.system(size: 12)).monospacedDigit()
+                }.foregroundStyle(Color.soft).font(.system(size: 12.5)).monospacedDigit()
             }.frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
                 if transfer.phase == .paused || transfer.phase == .failed {

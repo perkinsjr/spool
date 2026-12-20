@@ -7,7 +7,7 @@ enum HTTP {
         config.urlCredentialStorage = nil
         config.urlCache = nil
         config.timeoutIntervalForRequest = timeout
-        config.httpAdditionalHeaders = ["User-Agent": "Spool/1.4.0 (macOS)"]
+        config.httpAdditionalHeaders = ["User-Agent": "Spool/1.5.0 (macOS)"]
         return config
     }
 

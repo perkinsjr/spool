@@ -1,4 +1,5 @@
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using LibVLCSharp.Avalonia;
 using LibVLCSharp.Shared;
 using System.Runtime.InteropServices;
@@ -129,20 +130,24 @@ internal sealed partial class MainWindow
             this.speed=speed;
             resumeAt = !restart && movie.Resume ? (long)(movie.Position*1000) : 0;
             var back = Tool("left","Back to library",() => _ = window.StopPlayback(),"ghost",21);
-            upNext=Btn($"Up next ({Math.Max(0,window.State.PlayQueue.Count-1)})",ShowQueue,style:"ghost");
+            upNext=Btn($"Up next ({Math.Max(0,window.State.PlayQueue.Count-1)})",ShowQueue,style:"glass");
             next=Tool("next","Next video",() => Advance());
             upNext.IsVisible=queued;
             next.IsVisible=queued && window.State.PlayQueue.Count > 1;
-            header = Columns("Auto,*,Auto",14,back,Txt(movie.PlaybackTitle,16,Ink,SemiBold).Hint(movie.Path),
-                Row(8,status,upNext,next)).MarginOf(18,10,24,10);
+            var identity = LocalLibrary.Identify(movie);
+            var title = Stack(3,Display(identity?.Show ?? movie.PlaybackTitle,18));
+            if (identity is {} episode) title.Children.Add(Txt(episode.Episode.ToString(),13,Soft,Medium));
+            header = Columns("Auto,*,Auto",14,back,title.Hint(movie.Path),
+                Row(8,status,upNext,next)).MarginOf(18,12,24,12);
             var taps = new Border { Background=Brush("#01000000") };
             taps.DoubleTapped += (_,_) => window.FullScreen();
             taps.PointerMoved += (_,_) => ShowControls();
             video = new VideoView { Content=taps,Focusable=false };
             video.DoubleTapped += (_,_) => window.FullScreen();
-            pause = Tool("pause","Play or pause  (Space)",Toggle,"primary",21,Dark);
-            pause.Height=pause.Width=44;
-            pause.CornerRadius=new CornerRadius(22);
+            pause = Tool("pause","Play or pause  (Space)",Toggle,"selected",21,Bg);
+            pause.Height=pause.Width=50;
+            pause.Padding=new Thickness(0);
+            pause.CornerRadius=new CornerRadius(25);
             sound = Tool(muted ? "mute" : "volume","Mute or unmute  (M)",Mute);
             volume=new Slider { Minimum=0,Maximum=100,Value=Math.Clamp(window.State.Volume,0,100),Width=95,IsSnapToTickEnabled=true,TickFrequency=1 };
             volume.Named("Volume");
@@ -153,8 +158,21 @@ internal sealed partial class MainWindow
                 player.Volume=(int)volume.Value;
                 if (muted) Mute();
             };
-            seek=new Slider { Minimum=0,Maximum=1,Value=0,Height=25,IsEnabled=false,SmallChange=1,LargeChange=10 };
+            seek=new Slider { Minimum=0,Maximum=1,Value=0,IsEnabled=false,SmallChange=1,LargeChange=10 };
             seek.Named("Playback position");
+            var preview=Txt("",13,Ink,SemiBold);
+            ToolTip.SetTip(seek,preview);
+            ToolTip.SetShowDelay(seek,150);
+            Track? track=null;
+            seek.TemplateApplied += (_,_) => track=null;
+            seek.PointerMoved += (_,e) =>
+            {
+                track ??= seek.GetVisualDescendants().OfType<Track>().FirstOrDefault();
+                if (track == null || !seek.IsEnabled) return;
+                double knob=track.Thumb?.Bounds.Width ?? 0;
+                double position=(e.GetPosition(track).X-knob/2)/Math.Max(1,track.Bounds.Width-knob);
+                preview.Text=Format.Time(seek.Maximum*Math.Clamp(position,0,1));
+            };
             seek.AddHandler(PointerPressedEvent, (_,_) => dragging=true, RoutingStrategies.Tunnel);
             seek.AddHandler(PointerReleasedEvent, (_,_) => dragging=false, RoutingStrategies.Tunnel);
             seek.PointerCaptureLost += (_,_) => dragging=false;
@@ -168,12 +186,14 @@ internal sealed partial class MainWindow
             };
             full=Tool("full","Toggle full screen  (F)",window.FullScreen,"ghost",21);
             tracks=Tool("tracks","Audio and subtitles",Tracks,"ghost",21);
-            rate=Btn($"{speed:0.##}×",Rates,style:"ghost");
+            rate=Btn($"{speed:0.##}×",Rates,style:"glass");
+            rate.Padding=new Thickness(8,6);
+            rate.CornerRadius=new CornerRadius(18);
             rate.Width=65;
             var middle=Row(13,Tool("rewind","Back 10 seconds",() => SeekRelative(-10),"ghost",20),pause,
                 Tool("forward","Forward 10 seconds",() => SeekRelative(10),"ghost",20));
             var timeline=Columns("Auto,*,Auto",14,elapsed,seek,duration);
-            transport=Stack(8,timeline,Columns("*,Auto,*",8,Row(5,sound,volume),middle,Row(8,rate,tracks,full).EndAt())).MarginOf(25,9,25,20);
+            transport=Stack(0,timeline,Columns("*,Auto,*",8,Row(5,sound,volume),middle,Row(8,rate,tracks,full).EndAt())).MarginOf(25,3,25,19);
             Surface=Box(Rows("Auto,*,Auto",0,header,video,transport),Brush("#060607"));
             Surface.PointerMoved += (_,_) => ShowControls();
             timer.Tick += (_,_) => Tick();
@@ -281,7 +301,7 @@ internal sealed partial class MainWindow
         {
             if (paused == value) return;
             paused=value;
-            pause.Content=IconOf(value ? "play" : "pause",21,Dark);
+            pause.Content=IconOf(value ? "play" : "pause",21,Bg);
         }
         public void ShowControls()
         {

@@ -16,13 +16,20 @@ struct SeasonPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             PanelHeading(title: "Download season", locked: model.isAdding)
-            HStack(spacing: 13) {
-                Artwork(url: season.title.poster).frame(width: 44, height: 65).clipShape(RoundedRectangle(cornerRadius: 6))
+            HStack(spacing: 15) {
+                Artwork(url: season.title.poster).frame(width: 44, height: 66)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Color.rule))
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(season.title.name).font(.headline).lineLimit(2)
+                    Text(season.title.name).font(.system(size: 18, weight: .bold)).tracking(-0.4).lineLimit(2)
                     Text("\(season.name)  ·  \(episodeCount(season.episodes.count))").foregroundStyle(Color.soft)
                 }
+                Spacer(minLength: 0)
             }
+            .padding(12)
+            .background { Backdrop(title: season.title, detailPage: true) }
+            .clipShape(RoundedRectangle(cornerRadius: SpoolLayout.tileRadius))
+            .overlay(RoundedRectangle(cornerRadius: SpoolLayout.tileRadius).strokeBorder(Color.rule))
             if model.profile == nil {
                 if model.restoring { ProgressView().controlSize(.small) }
                 else { SignInView() }
@@ -31,7 +38,7 @@ struct SeasonPanel: View {
                     .task(id: attempt) { await scan() }
             }
         }
-        .padding(25).frame(width: 540)
+        .padding(24).frame(width: 560)
         .background(Color.rail)
         .interactiveDismissDisabled(model.isAdding)
         .onAppear { automatic = model.state.saveAutomatically }
@@ -43,24 +50,32 @@ struct SeasonPanel: View {
             Text("Choose video quality").font(.system(size: 14, weight: .semibold))
             HStack(spacing: 9) {
                 ForEach(SeasonSources.qualities, id: \.self) { value in
+                    let selected = quality == value
                     Button { quality = value } label: {
-                        VStack(spacing: 2) {
-                            Text(value).font(.system(size: 13, weight: .semibold))
+                        VStack(spacing: 4) {
+                            Text(value).font(.system(size: 15, weight: .bold))
                             if let sources {
                                 let count = sources.available(value, cachedOnly: cachedOnly)
                                 Text("\(count) \(cachedOnly ? "cached" : "available")")
-                                    .font(.system(size: 11, weight: .medium)).opacity(0.8).minimumScaleFactor(0.8)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(selected ? Color.ink : (count > 0 ? Color.positive : Color.muted))
                             }
                         }.frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(ActionStyle(quality == value ? .primary : .secondary))
-                    .accessibilityAddTraits(quality == value ? .isSelected : [])
+                    .buttonStyle(ActionStyle(selected ? .primary : .secondary, height: 56))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            Toggle("Cached only", isOn: $cachedOnly).toggleStyle(.checkbox).fontWeight(.medium)
-            Text(cachedOnly ? "Skip episodes that aren’t cached on TorBox at this quality." :
-                "Use cached sources first. TorBox may take longer to fetch the rest.")
-                .font(.system(size: 12.5)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Cached only").font(.system(size: 14, weight: .semibold))
+                    Text(cachedOnly ? "Skip episodes that aren’t cached on TorBox at this quality." :
+                        "Prefer cached files. TorBox may take longer to fetch the rest.")
+                        .font(.system(size: 12.5)).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer()
+                Toggle("Cached only", isOn: $cachedOnly).toggleStyle(.switch).labelsHidden()
+            }
         }.disabled(model.isAdding)
 
         if let issue {
@@ -73,8 +88,12 @@ struct SeasonPanel: View {
         } else if let plan {
             review(plan)
         } else {
-            Text("Choose a quality to see which episodes are available.")
-                .foregroundStyle(Color.soft).frame(height: 44)
+            if let sources, season.episodes.allSatisfy({ sources.existing.contains($0.id) }) {
+                Label("All episodes are saved or in Downloads", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Color.positive).frame(height: 32)
+            } else {
+                Text("Choose a quality to review the episodes.").foregroundStyle(Color.soft).frame(height: 32)
+            }
         }
 
         Toggle("Save to this Mac when ready", isOn: $automatic)
@@ -118,17 +137,19 @@ struct SeasonPanel: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(plan.rows) { row in
                         HStack(spacing: 9) {
-                            Text(row.episode.code).monospacedDigit().foregroundStyle(Color.soft)
+                            Text(row.episode.code).monospacedDigit().foregroundStyle(Color.muted)
                             Text(row.episode.name).lineLimit(1)
                             Spacer(minLength: 4)
-                            Text(row.status.rawValue).fixedSize()
-                                .foregroundStyle(row.status == .cached ? Color.positive : row.status == .existing ? Color.soft : .orange)
+                            let tint: Color = row.status == .cached ? .positive : row.status == .existing ? .soft : .orange
+                            Text(row.status.rawValue).font(.system(size: 11.5, weight: .semibold)).fixedSize()
+                                .foregroundStyle(tint).padding(.horizontal, 8).frame(height: 21)
+                                .background(tint.opacity(0.1), in: Capsule())
                         }
-                        .font(.system(size: 12.5, weight: .medium)).frame(height: 29)
+                        .font(.system(size: 12.5, weight: .medium)).frame(height: 32)
                         .help(row.release?.name ?? row.status.rawValue)
                     }
                 }.padding(.horizontal, 12).padding(.vertical, 6)
-            }.frame(height: min(128, CGFloat(plan.rows.count) * 29 + 12))
+            }.frame(height: min(128, CGFloat(plan.rows.count) * 32 + 12))
                 .background(Color.ink, in: RoundedRectangle(cornerRadius: 9))
         }
     }

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PlayerView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var engine: PlaybackEngine
     @State private var monitor: Any?
     @State private var visible = true
@@ -16,7 +17,6 @@ struct PlayerView: View {
     }
 
     private var controls: Bool { visible || engine.paused || dragging != nil || overControls || engine.failure != nil }
-    private var progress: Double { engine.duration > 0 ? min(1, max(0, engine.current / engine.duration)) : 0 }
 
     var body: some View {
         ZStack {
@@ -39,11 +39,8 @@ struct PlayerView: View {
                     .buttonStyle(ActionStyle(.primary))
             }
             if controls {
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer()
-                    if engine.loaded && engine.failure == nil { controlBar }
-                }.transition(.opacity)
+                PlayerControls(movie: movie, engine: engine, dragging: $dragging, overControls: $overControls,
+                               reveal: reveal, fullScreen: fullScreen).transition(.opacity)
             }
         }
         .onChange(of: engine.ended) { _, ended in
@@ -97,12 +94,46 @@ struct PlayerView: View {
         }
     }
 
+    private func fullScreen() { NSApp.mainWindow?.toggleFullScreen(nil) }
+    private func reveal() {
+        visible = true
+        hiding?.cancel()
+        hiding = Task {
+            do { try await Task.sleep(for: .milliseconds(2700)) } catch { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { visible = false }
+        }
+    }
+}
+
+struct PlayerControls: View {
+    @Environment(AppModel.self) private var model
+    let movie: LocalMovie
+    let engine: PlaybackEngine
+    @Binding var dragging: Double?
+    @Binding var overControls: Bool
+    let reveal: () -> Void
+    let fullScreen: () -> Void
+    private var progress: Double { engine.duration > 0 ? min(1, max(0, engine.current / engine.duration)) : 0 }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            topBar
+            Spacer()
+            if engine.loaded && engine.failure == nil { controlBar }
+        }
+    }
+
     private var topBar: some View {
         HStack(spacing: 13) {
             GlyphButton(symbol: "chevron.left", help: "Back (Esc)", size: 36, solid: true) { model.playing = nil }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(movie.playbackTitle).lineLimit(1).truncationMode(.middle).font(.system(size: 17, weight: .semibold))
-                if !engine.info.isEmpty { Text(engine.info).font(.system(size: 12)).foregroundStyle(Color.soft) }
+            let episode = LocalLibrary.identify(movie)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(episode?.0 ?? movie.playbackTitle)
+                    .lineLimit(1).truncationMode(.middle).font(.system(size: 20, weight: .semibold)).tracking(-0.45)
+                let detail = [episode?.1.label, engine.info.isEmpty ? nil : engine.info].compactMap { $0 }.joined(separator: "  ·  ")
+                if !detail.isEmpty {
+                    Text(detail).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.8)).lineLimit(1)
+                }
             }
             Spacer()
             if model.playingQueue { UpNext(movieID: movie.id) }
@@ -118,7 +149,7 @@ struct PlayerView: View {
         VStack(spacing: 8) {
             HStack(spacing: 15) {
                 Text(Format.time(dragging.map { $0 * engine.duration } ?? engine.current))
-                TimelineBar(progress: dragging ?? progress, dragging: $dragging) { value in
+                TimelineBar(progress: dragging ?? progress, duration: engine.duration, dragging: $dragging) { value in
                     engine.seek(to: value * engine.duration)
                     reveal()
                 }
@@ -127,7 +158,7 @@ struct PlayerView: View {
             ZStack {
                 HStack(spacing: 12) {
                     GlyphButton(symbol: "gobackward.10", help: "Back 10 seconds (←)", size: 46) { engine.seek(to: engine.current - 10) }
-                    GlyphButton(symbol: engine.paused ? "play.fill" : "pause.fill", help: "Play or pause (Space)", size: 54, tint: .black) { engine.toggle() }
+                    GlyphButton(symbol: engine.paused ? "play.fill" : "pause.fill", help: "Play or pause (Space)", size: 56, tint: .ink) { engine.toggle() }
                         .background(.white, in: Circle())
                     GlyphButton(symbol: "goforward.10", help: "Forward 10 seconds (→)", size: 46) { engine.seek(to: engine.current + 10) }
                 }
@@ -142,7 +173,9 @@ struct PlayerView: View {
                             Button((engine.speed == rate ? "✓  " : "") + rate.formatted() + "×") { engine.changeSpeed(rate) }
                         }
                     } label: { Text(engine.speed.formatted() + "×").font(.system(size: 14, weight: .semibold)) }
-                        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Playback speed")
+                        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                        .padding(.horizontal, 13).frame(height: 32).background(.white.opacity(0.13), in: Capsule())
+                        .accessibilityLabel("Playback speed").help("Playback speed")
                     trackMenu
                     GlyphButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Toggle full screen (F)", size: 40) { fullScreen() }
                 }
@@ -170,17 +203,8 @@ struct PlayerView: View {
             }
         } label: {
             Image(systemName: "captions.bubble").font(.system(size: 18)).frame(width: 36, height: 36)
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Audio and subtitles")
-    }
-
-    private func fullScreen() { NSApp.mainWindow?.toggleFullScreen(nil) }
-    private func reveal() {
-        visible = true
-        hiding?.cancel()
-        hiding = Task {
-            do { try await Task.sleep(for: .milliseconds(2700)) } catch { return }
-            withAnimation(.easeOut(duration: 0.2)) { visible = false }
-        }
+        }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Audio and subtitles").help("Audio and subtitles")
     }
 }
 
@@ -201,7 +225,7 @@ private struct UpNext: View {
                 Label("Up next (\(upcoming.count))", systemImage: "list.number")
                     .font(.system(size: 13, weight: .semibold))
             }
-            .menuStyle(.borderlessButton).fixedSize()
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(ActionStyle(.glass, compact: true)).fixedSize()
             GlyphButton(symbol: "forward.end.fill", help: "Next · \(next.playbackTitle)", size: 36, solid: true) {
                 model.advanceQueue(after: movieID)
             }
@@ -211,17 +235,26 @@ private struct UpNext: View {
 
 private struct TimelineBar: View {
     let progress: Double
+    let duration: Double
     @Binding var dragging: Double?
     let commit: (Double) -> Void
-    @State private var over = false
+    @State private var hover: Double?
     var body: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let size: CGFloat = over || dragging != nil ? 13 : 9
+            let size: CGFloat = hover != nil || dragging != nil ? 13 : 9
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.31)).frame(height: 5)
                 Capsule().fill(Color.orangeRed).frame(width: width * progress, height: 5)
                 Circle().fill(.white).frame(width: size, height: size).offset(x: max(0, (width - size) * progress))
+                if let preview = dragging ?? hover, duration > 0 {
+                    Text(Format.time(duration * preview)).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                        .frame(width: 86, height: 30)
+                        .background(.black.opacity(0.83), in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.24)))
+                        .offset(x: max(0, min(width - 86, width * preview - 43)), y: -29)
+                        .allowsHitTesting(false)
+                }
             }
             .frame(height: geo.size.height).contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0).onChanged {
@@ -230,7 +263,10 @@ private struct TimelineBar: View {
                 commit(max(0, min(1, $0.location.x / max(1, width))))
                 dragging = nil
             })
-            .onHover { over = $0 }
+            .onContinuousHover { phase in
+                if case .active(let point) = phase { hover = min(1, max(0, point.x / max(1, width))) }
+                else { hover = nil }
+            }
         }.frame(height: 22)
         .accessibilityElement(children: .ignore).accessibilityLabel("Playback position")
         .accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0))))

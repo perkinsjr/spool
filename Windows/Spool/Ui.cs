@@ -9,10 +9,17 @@ namespace Spool;
 internal static partial class Ui
 {
     public static SolidColorBrush Brush(string color) => new(Color.Parse(color));
-    public static readonly IBrush Bg = Brush("#0E0E11"), Side = Brush("#141417"), Tile = Brush("#1B1B20"),
-        Raised = Brush("#25252B"), Rim = Brush("#2C2C32"), Ink = Brush("#F6F6F8"), Soft = Brush("#C8C8D0"),
-        Dim = Brush("#A1A1AB"), Accent = Brush("#FF7744"), Dark = Brush("#170B06"), Good = Brush("#6CD9A6"),
-        Bad = Brush("#FF9387"), Gold = Brush("#FFD071");
+    public const string CanvasColor = "#0B0C10";
+    public static readonly IBrush Bg = Brush(CanvasColor), Side = Brush("#111217"), Tile = Brush("#181A20"),
+        Raised = Brush("#24262E"), Rim = Brush("#292B33"), Ink = Brush("#FAFAFC"), Soft = Brush("#C4C6D0"),
+        Dim = Brush("#9B9EAC"), Accent = Brush("#FF794B"), Dark = Brush("#1A0C05"), Good = Brush("#69DDB0"),
+        Bad = Brush("#FF9387"), Gold = Brush("#FFCA66"), Hairline = Brush("#20FFFFFF");
+    public static TextBlock Display(string text,double size,int lines = 1)
+    {
+        var title = Txt(text,size,Ink,Bold,lines > 1,lines);
+        title.LetterSpacing = -size * .035;
+        return title;
+    }
 
     public static TextBlock Txt(string text, double size = 14, IBrush? color = null, FontWeight weight = Normal,
         bool wrap = false, int lines = 1)
@@ -32,8 +39,8 @@ internal static partial class Ui
     }
     public static TextBlock Eyebrow(string text, IBrush? color = null)
     {
-        var value = Txt(text.ToUpperInvariant(),10.5,color ?? Dim,Bold);
-        value.LetterSpacing = 1.4;
+        var value = Txt(text.ToUpperInvariant(),10,color ?? Dim,SemiBold);
+        value.LetterSpacing = 1.6;
         return value;
     }
     public static StackPanel Stack(double spacing = 0, params Control[] children)
@@ -112,7 +119,7 @@ internal static partial class Ui
         IsScrollChainingEnabled = false
     };
     public static ProgressBar Bar(double value = 0) => new()
-    { Height=5, MinHeight=0, Minimum=0, Maximum=1, Value=value, Foreground=Accent, Background=Rim, CornerRadius=new CornerRadius(4) };
+    { Height=5, MinHeight=0, MinWidth=0, Minimum=0, Maximum=1, Value=value, Foreground=Accent, Background=Rim, CornerRadius=new CornerRadius(4) };
     public static ProgressBar Busy()
     {
         var bar = Bar();
@@ -126,8 +133,18 @@ internal static partial class Ui
         var description = Copy(body,Dim);
         description.TextAlignment = TextAlignment.Center;
         description.MaxWidth = 425;
-        var stack = Stack(12,Box(IconOf(icon,26,Accent),Brush("#30211E"),15,28).Centered(),
-            Txt(title,19,Ink,SemiBold).Centered(),description.Centered());
+        Border BackCover(int side)
+        {
+            var cover=Box(new Border(),Raised,0,14,Hairline);
+            cover.Width=58; cover.Height=73;
+            cover.RenderTransform=new RotateTransform(15*side);
+            return cover.Centered().MarginOf(side*26,4,-side*26,-4);
+        }
+        var front=Box(IconOf(icon,27,Accent).Centered(),Gradient((0,"#4B2F26"),(1,"#201B20")),0,16,Brush("#60FF794B"));
+        front.Width=66; front.Height=82;
+        front.BoxShadow=BoxShadows.Parse("0 8 19 0 #66000000");
+        var illustration=Layers(BackCover(-1),BackCover(1),front.Centered()).MarginOf(0,8,0,16);
+        var stack = Stack(12,illustration,Display(title,23).Centered(),description.Centered());
         if (action != null) stack.Children.Add(action.Centered().MarginOf(0,6,0,0));
         return Box(stack.Centered(),null,28).MarginOf(0,24,0,24);
     }
@@ -139,21 +156,38 @@ internal static partial class Ui
     }
     public static Control Tabs(string[] labels, int selected, Action<int> choose)
     {
-        var row = Row(4);
+        var row = Row(5);
         for (int i=0;i<labels.Length;i++)
         {
             int value = i;
-            var button = Btn(labels[i],() => choose(value),null, i == selected ? "chosen" : "ghost",i == selected ? Accent : Soft);
-            button.Padding = new Thickness(13,8);
+            var button = Btn(labels[i],() => choose(value),null, i == selected ? "selected" : "ghost",i == selected ? Dark : Soft);
+            button.Padding = new Thickness(15,9);
+            button.CornerRadius=new CornerRadius(22);
             row.Children.Add(button);
         }
-        return Box(row,Tile,4,11).StartAt();
+        return row.StartAt();
+    }
+    public static TextBox FilterField(string prompt,string text)
+    {
+        var field = new TextBox { Text=text, Watermark=prompt, Width=195, Height=36, MaxLength=240,
+            InnerLeftContent=IconOf("search",15,Dim).MarginOf(11,0,0,0) }.Named(prompt);
+        var clear=Tool("close","Clear filter",() => { field.Text=""; field.Focus(); },"ghost",14,Dim);
+        clear.IsVisible=text.Length>0;
+        field.InnerRightContent=clear;
+        field.TextChanged += (_,_) => clear.IsVisible=!string.IsNullOrEmpty(field.Text);
+        return field;
     }
     public static ComboBox Options<T>(IEnumerable<T> choices, int index, Action<int> select, string name)
     {
         var box = new ComboBox { ItemsSource=choices.ToList(), SelectedIndex=index, MinWidth=115, MaxDropDownHeight=320 }.Named(name);
         box.SelectionChanged += (_,_) => { if (box.SelectedIndex >= 0) select(box.SelectedIndex); };
         return box;
+    }
+    public static LinearGradientBrush VerticalFade(params (double Stop,string Color)[] stops)
+    {
+        var brush = Gradient(stops);
+        brush.EndPoint = new RelativePoint(0,1,RelativeUnit.Relative);
+        return brush;
     }
     public static LinearGradientBrush Gradient(params (double Stop,string Color)[] stops)
     {

@@ -53,6 +53,8 @@ internal static partial class Ui
         ["warning"]="M12,3 L22,20 H2 Z M12,9 V13 M12,16 V16.3",
         ["open"]="M14,3 H21 V10 M21,3 L11,13 M10,5 H5 Q3,5 3,7 V19 Q3,21 5,21 H17 Q19,21 19,19 V14",
         ["file"]="M5,2 H14 L20,8 V22 H5 Z M14,2 V8 H20 M9,12 H16 M9,16 H14",
+        ["shield"]="M12,2 L21,6 V11 Q21,18 12,22 Q3,18 3,11 V6 Z M8,12 L11,15 16,9",
+        ["info"]="M22,12 A10,10 0 1 1 2,12 A10,10 0 1 1 22,12 M12,11 V17 M12,7 V7.3",
         ["clock"]="M22,12 A10,10 0 1 1 2,12 A10,10 0 1 1 22,12 M12,6 V12 L16,15",
     };
     public static Control IconOf(string name, double size = 18, IBrush? color = null)

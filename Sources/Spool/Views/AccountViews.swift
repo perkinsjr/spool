@@ -185,33 +185,47 @@ struct SettingsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 23) {
                 PageHeading(title: "Settings") { EmptyView() }
-                VStack(alignment: .leading, spacing: 11) {
-                    Text("TorBox account").eyebrow()
-                    HStack(spacing: 14) {
-                        Image(systemName: "shippingbox").font(.system(size: 22)).frame(width: 44, height: 44)
-                            .background(Color.raised, in: RoundedRectangle(cornerRadius: 12))
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(model.profile?.email ?? "TorBox").font(.headline).lineLimit(1)
-                            Text(model.profile != nil ? "Connected" : "Connect to download torrents and web links.")
-                                .font(.system(size: 13)).foregroundStyle(model.profile != nil ? Color.positive : Color.soft)
+                HStack(spacing: 16) {
+                    Image(systemName: "shippingbox").font(.system(size: 24, weight: .medium))
+                        .foregroundStyle(Color.orangeRed).frame(width: 52, height: 52)
+                        .background(Color.orangeRed.opacity(0.13), in: RoundedRectangle(cornerRadius: 15))
+                        .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(Color.orangeRed.opacity(0.18)))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(model.profile?.email ?? "TorBox account")
+                            .font(.system(size: 17, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                        if model.profile != nil {
+                            HStack(spacing: 7) {
+                                Circle().fill(Color.positive).frame(width: 7, height: 7)
+                                Text("Connected to TorBox").foregroundStyle(Color.soft)
+                            }
+                        } else {
+                            Text(model.restoring ? "Connecting…" : "Connect to download torrents and web links.")
+                                .foregroundStyle(Color.soft)
                         }
-                        Spacer()
-                        if model.profile != nil || model.state.hasLogin {
-                            Button("Disconnect") { disconnect = true }.buttonStyle(ActionStyle(.danger, compact: true)).disabled(model.restoring)
-                        }
-                        if model.profile == nil {
-                            Button("Connect TorBox") { model.panel = .connect }.buttonStyle(ActionStyle(.primary, compact: true))
-                        }
-                    }.plate()
+                    }.font(.system(size: 13))
+                    Spacer()
+                    if model.profile != nil || model.state.hasLogin {
+                        Button("Disconnect") { disconnect = true }.buttonStyle(ActionStyle(.danger, compact: true))
+                            .fixedSize().disabled(model.restoring)
+                    }
+                    if model.profile == nil {
+                        Button("Connect TorBox") { model.panel = .connect }.buttonStyle(ActionStyle(.primary, compact: true))
+                            .fixedSize()
+                    }
                 }
+                .padding(20)
+                .background(LinearGradient(colors: [Color(red: 0.18, green: 0.13, blue: 0.13), .plate, .plate],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            in: RoundedRectangle(cornerRadius: SpoolLayout.tileRadius))
+                .overlay(RoundedRectangle(cornerRadius: SpoolLayout.tileRadius).strokeBorder(Color.rule))
                 SecuritySettings()
                 VStack(alignment: .leading, spacing: 11) {
-                    Text("Downloads").eyebrow()
+                    SettingsHeading(title: "Downloads", icon: "arrow.down.circle")
                     VStack(alignment: .leading, spacing: 17) {
                         HStack(spacing: 13) {
-                            Image(systemName: "folder").foregroundStyle(Color.soft).font(.title2)
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("Download folder").font(.headline)
+                                Text("Download folder").font(.system(size: 14, weight: .semibold))
                                 Text((model.state.folder.path as NSString).abbreviatingWithTildeInPath)
                                     .lineLimit(1).truncationMode(.middle).foregroundStyle(Color.soft).textSelection(.enabled)
                             }
@@ -222,7 +236,7 @@ struct SettingsView: View {
                         Divider()
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text("Save to this Mac automatically").font(.headline)
+                                Text("Save to this Mac automatically").font(.system(size: 14, weight: .semibold))
                                 Text("For new downloads. Spool asks you to choose when several videos match.")
                                     .foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                             }
@@ -233,7 +247,7 @@ struct SettingsView: View {
                         Divider()
                         HStack {
                             VStack(alignment: .leading, spacing: 5) {
-                                Text("Delete from TorBox after download").font(.headline)
+                                Text("Delete from TorBox after download").font(.system(size: 14, weight: .semibold))
                                 Text(model.profile == nil ? "Connect TorBox to set this for your account." :
                                     "Once every main video is saved on this Mac, Spool permanently deletes the entire TorBox item, including extras and subtitles.")
                                     .foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
@@ -245,11 +259,11 @@ struct SettingsView: View {
                     }.plate()
                 }
                 VStack(alignment: .leading, spacing: 11) {
-                    Text("About Spool").eyebrow()
+                    SettingsHeading(title: "About Spool", icon: "info.circle")
                     VStack(alignment: .leading, spacing: 11) {
                         HStack(spacing: 9) {
                             BrandMark().frame(width: 22, height: 22)
-                            Text("Spool 1.4.0").font(.headline)
+                            Text("Spool 1.5.0").font(.headline)
                         }
                         Text("Search uses Cinemeta and Internet Archive. Opening a title looks up torrent sources on Torrentio using its public ID. TorBox handles cloud downloads. Local playback uses mpv.")
                         Text("Only download media you’re authorized to use. Spool keeps your watchlist, playback history, and queue on this Mac.")
@@ -263,7 +277,7 @@ struct SettingsView: View {
                     }.font(.system(size: 13)).foregroundStyle(Color.soft).lineSpacing(3)
                         .frame(maxWidth: .infinity, alignment: .leading).plate()
                 }
-            }.padding(.horizontal, 32).padding(.bottom, 36)
+            }.padding(.horizontal, SpoolLayout.inset).padding(.bottom, 36)
         }
         .alert("Disconnect TorBox?", isPresented: $disconnect) {
             Button("Cancel", role: .cancel) {}
@@ -271,6 +285,18 @@ struct SettingsView: View {
         } message: {
             Text("This removes the saved key and pauses transfers from TorBox. Your videos and cloud files stay where they are.")
         }
+    }
+}
+
+private struct SettingsHeading: View {
+    let title: String
+    let icon: String
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(Color.soft)
+                .accessibilityHidden(true)
+            Text(title).font(.system(size: 17, weight: .semibold)).tracking(-0.3)
+        }.accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -289,12 +315,12 @@ struct SecuritySettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text("Security").eyebrow()
+            SettingsHeading(title: "Security", icon: "lock.shield")
             VStack(alignment: .leading, spacing: 17) {
                 if model.profile != nil {
                     HStack {
                         VStack(alignment: .leading, spacing: 5) {
-                            Text("Remember me on this Mac").font(.headline)
+                            Text("Remember me on this Mac").font(.system(size: 14, weight: .semibold))
                             Text(storageDescription).foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer()
@@ -308,7 +334,7 @@ struct SecuritySettings: View {
                 }
                 HStack {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("Lock Spool on launch").font(.headline)
+                        Text("Lock Spool on launch").font(.system(size: 14, weight: .semibold))
                         Text("Use Touch ID or your Mac password before opening your library or restoring TorBox.")
                             .foregroundStyle(Color.soft).fixedSize(horizontal: false, vertical: true)
                     }

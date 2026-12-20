@@ -22,11 +22,29 @@ Use Windows 10 22H2 or Windows 11. Find the processor type in **Settings → Sys
 1. Choose **TorBox → Connect account** in the lower left. Select **Sign in with TorBox** and approve the displayed code in your browser. Alternatively, choose **Use an API key instead**. Sign in separately on each PC. You can use the same TorBox account as on your Mac.
 2. For a download already available on TorBox, open **Downloads → TorBox**. Choose **Save to PC** or **Choose files**. Select the episodes and subtitle files you want, then click **Save to PC**.
 3. For something new, press **Ctrl+K**, find a title and choose a season and episode when needed. Filter by quality or TorBox cache status. Click **Download**, review the source and click **Add to TorBox**. With auto-save enabled, Spool saves the matching video when ready. If more than one file matches, choose the files in Downloads.
-4. Watch local progress in **Downloads → To PC**. Open **On This PC** to play a completed video. Spool remembers your playback position. **Video options → Remove from library** keeps the original on disk.
+4. Watch local progress in **Downloads → To PC**. Open **On This PC** to play a completed video. Spool remembers your playback position.
 
 You can also use **Add link** for a magnet, a BitTorrent hash, an HTTPS torrent URL or an HTTP or HTTPS file link. Use **Ctrl+O** or drop a .torrent file or local videos onto the window. Only download media you have permission to use.
 
 To try a public download without TorBox, search for **Big Buck Bunny**, choose the 2008 movie and select **Download** on the W3C source. Choose **Save directly to PC** for the 249 MB MP4. Spool also supports direct downloads of public Internet Archive videos.
+
+## Find new releases and episodes
+
+**Discover** features popular movies and TV shows in Spotlight. The arrows cycle through the current picks. Spool has a small built-in selection for times when the catalogs are unavailable.
+
+- Open **Movies → New releases** or **TV Shows → New releases** for premieres in the last 90 days, newest first. Spool combines Cinemeta’s year and popular listings, removes duplicates and leaves out titles without a known release day.
+- Open **TV Shows → Recently aired** for the last 30 days of episodes from shows in those listings. **Latest per show** gives each series one card. Choose **All episodes** to see the rest. Select a card to open the exact season and episode.
+- Under **All titles**, combine **All years** with a genre and a sort order. A show’s year is the year the series premiered. **Load more** expands the results. Search by name if a title hasn’t appeared in the loaded pages.
+
+Spool checks the catalog on launch, when you restore the window and every four hours. Click the refresh arrow next to **Updated** to check again. Hover to see the time of the last successful check. If a refresh fails, Spool keeps the previous results and retries automatically. The time reflects the last successful fetch from Cinemeta, which may cache listings. A listing doesn’t guarantee a download is available.
+
+## Sort and remove videos
+
+Use the sort menu beside the year picker in **Movies** or **TV Shows**. Choose newest or oldest release, **Title A–Z**, **Title Z–A**, or **Highest rated**. **Popular** restores the catalog order. Each choice applies to all loaded titles, including any you add with **Load more**.
+
+Search results, **Watchlist**, and **On This PC** each remember their own order. Spool uses the premiere date for shows, falls back to the year when needed, and puts unknown dates last. Local sorting keeps episodes in season order.
+
+To remove one movie or episode, open **Video options → Remove from library** and check the file path. **Remove only** keeps the video on your PC. **Move to Recycle Bin** removes the file too. If Windows asks about permanently deleting a file it can’t recycle, you can cancel. Either removal clears that video’s progress and queue entry. Separate subtitle files and TorBox downloads stay in place.
 
 ## Delete from TorBox
 
@@ -118,17 +136,20 @@ dotnet publish Spool -c Release -r win-x64 --self-contained true -p:RestoreLocke
 The default console tests use local HTTP fixtures. When run on Windows they also test credential encryption and deletion with a temporary profile directory. Run the optional public provider tests with the following commands.
 
 ```powershell
+dotnet run --project Tests -c Release -- --catalog
 dotnet run --project Tests -c Release -- --live
 dotnet run --project Tests -c Release -- --cdn
 ```
 
-The live check uses public listings, a W3C sample video and a TorBox sign-in code left unapproved. The CDN check downloads a public 100 MiB TorBox test file and resumes a half copy, using about 150 MiB of traffic. Neither test uses your account.
+The catalog check queries public listings and episode metadata only. The live check uses public listings, a W3C sample video and a TorBox sign-in code left unapproved. The CDN check downloads a public 100 MiB TorBox test file and resumes a half copy, using about 150 MiB of traffic. Neither test uses your account.
 
 On Windows, the `security` smoke check uses a disposable DPAPI credential, a simulated TorBox account and scripted verification outcomes. It checks the lock and sign-in controls without media files or a Windows Hello prompt. Use `cleanup` in place of `security` to test automatic and confirmed deletion with a simulated account and no playback.
 
 ```powershell
 dotnet run --project Smoke -c Release -r win-x64 -- ..\security-results . security
 ```
+
+The `discovery` smoke check uses simulated releases to check Spotlight, episode selection, year and genre filters, and recovery from a failed refresh. The `library` smoke check uses a simulated catalog and temporary files. It checks sorting across pages, separate sort preferences, cancellation, and keeping the file when removing a video.
 
 The separate `Smoke` project checks the actual windows with a temporary library, audio explicitly disabled and no saved user account. Its `cloud` mode uses a simulated TorBox service. The `series` check selects a TV episode and saves a public W3C trailer without playing it. `all` exercises public browsing, muted video playback and automatic episode changes. Use the [W3C trailer](https://media.w3.org/2010/05/bunny/trailer.mp4) and the [IETF Matroska fixture](https://github.com/ietf-wg-cellar/matroska-test-files/blob/master/test_files/test5.mkv) as `trailer.mp4` and `test5.mkv` in a samples folder.
 

@@ -7,7 +7,7 @@ namespace Spool;
 
 internal enum Page { Discover, Movies, Shows, Watchlist, Downloads, Library, Settings, Search, Detail }
 internal sealed record Route(Page Page, string Query = "", Film? Film = null, double Offset = 0,
-    string? LocalShow = null, int? SeasonNumber = null);
+    string? LocalShow = null, int? SeasonNumber = null, Episode? Requested = null);
 
 internal sealed partial class MainWindow : Window
 {
@@ -30,9 +30,13 @@ internal sealed partial class MainWindow : Window
     private Route route = new(Page.Discover);
     private CancellationTokenSource loading = new(), typing = new(), dialog = new(), notification = new();
     private readonly DispatcherTimer polling = new() { Interval=TimeSpan.FromSeconds(12) };
+    private readonly DispatcherTimer catalogClock = new() { Interval=TimeSpan.FromMinutes(1) };
     private readonly DispatcherTimer resize = new() { Interval=TimeSpan.FromMilliseconds(120) };
-    private double Usable => Math.Max(520,ClientSize.Width - 210 - 64);
-    private int CountAcross => Math.Clamp((int)((Usable + 16) / 157),3,10);
+    private const int RailWidth = 212, Gutter = 36, ToolbarHeight = 80;
+    private readonly Border toolbarShade = new() { Background=Bg, IsHitTestVisible=false };
+    private bool Immersive => route.Page is Page.Discover or Page.Detail || route is { Page:Page.Library,LocalShow:not null };
+    private double Usable => Math.Max(520,ClientSize.Width - RailWidth - 2 * Gutter);
+    private int CountAcross => Math.Clamp((int)((Usable + 16) / 165),3,10);
     private bool settingSearch, started, closing, finished, drawScheduled;
     private readonly string[] args;
     private string? sidebarSignature;
@@ -63,10 +67,11 @@ internal sealed partial class MainWindow : Window
         }
         search = new TextBox { Watermark="Search movies and TV shows",MaxWidth=500, Height=42, MaxLength=32768,
             HorizontalAlignment=HorizontalAlignment.Stretch,InnerLeftContent=IconOf("search",18,Dim).MarginOf(13,0,0,0) };
+        search.Classes.Add("search");
         search.Named("Search movies and TV shows");
         shortcut = Txt("Ctrl K",11,Dim,Medium);
         clearButton = Tool("close","Clear search",() => { search.Text=""; search.Focus(); },"ghost",15);
-        search.InnerRightContent = Layers(Box(shortcut,Tile,5,5,Rim).Centered(),clearButton).MarginOf(2,0,9,0);
+        search.InnerRightContent = Layers(Box(shortcut,Brush("#990D0E12"),5,6,Hairline).Centered(),clearButton).MarginOf(2,0,9,0);
         clearButton.IsVisible=false;
         search.TextChanged += (_,_) => SearchChanged();
         search.KeyDown += (_,e) =>
@@ -79,24 +84,40 @@ internal sealed partial class MainWindow : Window
         var searchBar = Columns("Auto,*",0,backButton,search);
         searchBar.MaxWidth=540;
         searchBar.HorizontalAlignment=HorizontalAlignment.Left;
-        searchBar.Width=480;
-        var add = Btn("Add link",() => AddLink(),"plus","",Ink,14);
+        searchBar.Width=410;
+        var add = Btn("Add link",() => AddLink(),"plus","glass",Ink,13.5);
         add.Height=40;
         add.Hint("Add a magnet, torrent or direct link  (Ctrl+L)");
-        var bar = Columns("*,Auto",14,searchBar,add).MarginOf(32,18,32,18);
-        bar.SizeChanged += (_,e) => searchBar.Width=Math.Clamp(e.NewSize.Width - 142,260,490);
+        var actions = Row(12,catalogStatus,add);
+        var bar = Columns("*,Auto",14,searchBar,actions).MarginOf(Gutter,0,Gutter,0);
+        bar.VerticalAlignment=VerticalAlignment.Center;
+        void SizeSearch() => searchBar.Width=Math.Clamp(bar.Bounds.Width - actions.Bounds.Width - 14,227,410);
+        bar.SizeChanged += (_,_) => SizeSearch();
+        actions.SizeChanged += (_,_) => SizeSearch();
         scroll = Scroll(main);
-        main.Padding = new Thickness(32,0,32,38);
+        var toolbar = Layers(toolbarShade,bar).Align(HorizontalAlignment.Stretch,VerticalAlignment.Top);
+        toolbar.Height = ToolbarHeight;
+        scroll.ScrollChanged += (_,_) => ShadeToolbar();
         sidebar.Background = Side;
-        sidebar.BorderBrush = Brush("#25252A");
+        sidebar.BorderBrush = Brush("#1AFFFFFF");
         sidebar.BorderThickness = new Thickness(0,0,1,0);
-        shell = Columns("210,*",0,sidebar,Rows("Auto,*",0,bar,scroll));
+        shell = Columns($"{RailWidth},*",0,sidebar,Layers(scroll,toolbar));
         overlay.IsVisible = playerHost.IsVisible = toast.IsVisible = false;
         toast.IsHitTestVisible = false;
         toast.Align(HorizontalAlignment.Center,VerticalAlignment.Bottom).MarginOf(22,0,22,30);
         workspace = Box(Layers(shell,playerHost,overlay,toast),Bg);
         Content = session.Lock.Locked ? UnlockView() : workspace;
         session.Changed += Update;
+        browse.Changed += () =>
+        {
+            if (route.Page is Page.Discover or Page.Movies or Page.Shows) Redraw();
+        };
+        catalogClock.Tick += (_,_) => RefreshCatalog();
+        Activated += (_,_) => RefreshCatalog();
+        PropertyChanged += (_,e) =>
+        {
+            if (e.Property == WindowStateProperty && e.OldValue is WindowState.Minimized) RefreshCatalog(true);
+        };
         session.Notification += Toast;
         session.ProgressChanged += t => { if (progressViews.TryGetValue(t.Id,out var view)) view(); };
         polling.Tick += async (_,_) =>
@@ -107,7 +128,8 @@ internal sealed partial class MainWindow : Window
         resize.Tick += (_,_) =>
         {
             resize.Stop();
-            if (route.Page is Page.Discover or Page.Search or Page.Movies or Page.Shows or Page.Watchlist) Redraw();
+            Sidebar();
+            if (route.Page is Page.Discover or Page.Search or Page.Movies or Page.Shows or Page.Watchlist or Page.Detail or Page.Library) Redraw();
         };
         SizeChanged += (_,_) => { if (started && !playerHost.IsVisible) { resize.Stop(); resize.Start(); } };
         AddHandler(KeyDownEvent,Shortcut,RoutingStrategies.Tunnel);
@@ -160,6 +182,8 @@ internal sealed partial class MainWindow : Window
         DragDrop.SetAllowDrop(this,true);
         art.Prune();
         polling.Start();
+        catalogClock.Start();
+        RefreshCatalog();
         Draw();
         _ = session.Start();
         if (args.Length > 0) Dispatcher.UIThread.Post(() => Receive(args));
@@ -172,6 +196,7 @@ internal sealed partial class MainWindow : Window
         closing = true;
         resize.Stop();
         polling.Stop();
+        catalogClock.Stop();
         lifetime.Cancel(); typing.Cancel(); loading.Cancel(); dialog.Cancel(); notification.Cancel();
         try
         {
@@ -196,9 +221,13 @@ internal sealed partial class MainWindow : Window
             if (!closing) Draw(scroll.Offset.Y);
         },DispatcherPriority.Background);
     }
+    private void ShadeToolbar() =>
+        toolbarShade.Opacity = Immersive ? Math.Clamp(scroll.Offset.Y / 64,0,1) : 1;
+
     private void Draw(double offset = 0)
     {
         progressViews.Clear();
+        UpdateCatalogStatus();
         backButton.IsVisible = history.Count > 0;
         backButton.Margin = new Thickness(0,0,backButton.IsVisible ? 10 : 0,0);
         Sidebar();
@@ -214,13 +243,15 @@ internal sealed partial class MainWindow : Window
             Page.Library => LibraryView(),
             _ => DiscoverView()
         };
+        main.Padding = new Thickness(Gutter,Immersive ? 0 : ToolbarHeight + 4,Gutter,44);
         scroll.Offset = new Vector(0,offset);
+        ShadeToolbar();
     }
-    private void Go(Page page, string query = "", Film? film = null, bool push = false)
+    private void Go(Page page, string query = "", Film? film = null, bool push = false, Episode? requested = null)
     {
         if (push && !(page == Page.Search && route.Page == Page.Search)) history.Push(route with { Offset=scroll.Offset.Y });
         if (!push) history.Clear();
-        Navigate(new(page,query,film));
+        Navigate(new(page,query,film,Requested:requested));
     }
     private void Navigate(Route next)
     {
@@ -247,23 +278,25 @@ internal sealed partial class MainWindow : Window
     }
     private void Sidebar()
     {
-        var state = $"{route.Page}/{session.Active}/{session.Account?.Id}/{session.AccountIssue}/{session.Connecting}";
+        bool shortWindow = ClientSize.Height < 600;
+        var selected = route.Page == Page.Detail && history.TryPeek(out var origin) ? origin.Page : route.Page;
+        var state = $"{selected}/{shortWindow}/{session.Active}/{session.Account?.Id}/{session.AccountIssue}/{session.Connecting}";
         if (state == sidebarSignature) return;
         sidebarSignature=state;
-        var brand = Row(9,Logo(),Txt("Spool",24,Ink,Bold)).MarginOf(9,5,0,20);
-        var list = Stack(4,Click(brand,"Spool home",() => Go(Page.Discover)));
-        void Label(string name) => list.Children.Add(Eyebrow(name).MarginOf(13,16,0,9));
+        var brand = Row(8,Logo(),Display("Spool",26)).MarginOf(10,5,0,shortWindow ? 7 : 24);
+        var list = Stack(shortWindow ? 2 : 4,Click(brand,"Spool home",() => Go(Page.Discover)));
+        void Label(string name) => list.Children.Add(Eyebrow(name).MarginOf(13,shortWindow ? 9 : 16,0,shortWindow ? 4 : 9));
         Button Nav(string name,string icon,Page page)
         {
-            var active = route.Page == page;
-            var color = active ? Accent : Soft;
-            var label = Columns("Auto,*,Auto",12,IconOf(icon,19,color),Txt(name,14,color,active?SemiBold:Medium),
+            var active = selected == page;
+            var color = active ? Ink : Soft;
+            var label = Columns("Auto,*,Auto",13,IconOf(icon,19,active ? Accent : Soft),Txt(name,14.5,color,active?SemiBold:Medium),
                 page == Page.Downloads && session.Active > 0 ? Chip(session.Active.ToString(),Dark,Accent) : new Border());
             var button = Click(label,name,() => Go(page),active ? "chosen" : "ghost");
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            button.Padding = new Thickness(13,10);
-            button.Height = 42;
+            button.Padding = new Thickness(13,shortWindow ? 7 : 10);
+            button.Height = shortWindow ? 36 : 43;
             return button;
         }
         Label("Browse");
@@ -276,12 +309,15 @@ internal sealed partial class MainWindow : Window
         list.Children.Add(Nav("On This PC","pc",Page.Library));
         var signedIn = session.Account != null;
         var action = signedIn ? "Connected" : session.Connecting ? "Connecting…" : session.AccountIssue == null ? "Connect account" : "Reconnect";
-        var info = Stack(4,Txt("TorBox",14,Ink,SemiBold),Txt(action,11.5,signedIn ? Good : Accent,Medium));
-        var account = Click(Box(Columns("Auto,*,Auto",7,Box(IconOf("box",18,Accent),Brush("#3B2620"),6,8),info,IconOf("next",12,Dim)),
-            Tile,9,11,Rim), "TorBox " + action,() => { if (signedIn) Go(Page.Settings); else SignIn(); });
+        var status = Row(6);
+        if (signedIn) status.Children.Add(Box(new Border { Width=6,Height=6 },Good,0,3).Centered());
+        status.Children.Add(Txt(action,12,signedIn ? Soft : Accent,Medium));
+        var info = Stack(4,Txt("TorBox",14,Ink,SemiBold),status);
+        var account = Click(Box(Columns("Auto,*,Auto",10,Box(IconOf("box",19,Ink),Raised,8,11),info,IconOf("next",13,Dim)),
+            null,8), "TorBox " + action,() => { if (signedIn) Go(Page.Settings); else SignIn(); });
         account.HorizontalAlignment=HorizontalAlignment.Stretch;
-        var bottom = Stack(10,Nav("Settings","settings",Page.Settings),account);
-        sidebar.Child=Rows("*,Auto",12,Scroll(list),bottom).MarginOf(14,20,14,16);
+        var bottom = Stack(shortWindow ? 5 : 12,Nav("Settings","settings",Page.Settings),new Border { Background=Rim,Height=1 }.MarginOf(9,0,9,0),account);
+        sidebar.Child=Rows("*,Auto",12,Scroll(list),bottom).MarginOf(14,shortWindow ? 12 : 20,14,shortWindow ? 8 : 16);
     }
     private async void Toast(string message)
     {
@@ -365,7 +401,8 @@ internal sealed partial class MainWindow : Window
         if (closing) return;
         if (WindowState == WindowState.Minimized) WindowState=WindowState.Normal;
         if (!silent) Activate();
-        if (!started || files.Length == 0) return;
+        if (!started) return;
+        if (files.Length == 0) { RefreshCatalog(true); return; }
         try
         {
             if (playerHost.IsVisible) await StopPlayback();

@@ -627,3 +627,79 @@ extension HTTPTests {
         #expect(calls.all == ["expired", "alternate", "separate", "expired"])
     }
 }
+
+extension HTTPTests {
+    @Test @MainActor func discoveryLoadsRealFeedsAndRefreshesAtFourHours() async throws {
+        let state = BrowseState()
+        let catalog = Catalog(session: URLSession(configuration: MockProtocol.config()))
+        let launch = try #require(AiredEpisode.timestamp("2026-12-18T12:00:00Z"))
+        MockProtocol.handle = { request, _ in
+            let url = try #require(request.url)
+            #expect(url.host == "v3-cinemeta.strem.io")
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            switch url.path {
+            case "/catalog/movie/top.json":
+                return Reply(#"{"metas":[{"id":"tt101","name":"Trending","description":"A film"}]}"#)
+            case "/catalog/series/top.json", "/catalog/series/year/genre=2026.json":
+                return Reply(#"{"metas":[{"id":"tt102","name":"Trending show","description":"A series","videos":[{"name":"Pilot","season":1,"number":1,"released":"2026-12-01T09:00:00Z"},{"season":2,"episode":7,"firstAired":"2026-12-18T10:30:00.000Z"},{"season":2,"episode":8,"released":"2026-12-18T15:00:00Z"}]}]}"#)
+            case "/catalog/movie/year/genre=2026.json":
+                return Reply(#"{"metas":[{"id":"tt103","name":"This week","released":"2026-12-16"},{"id":"tt104","name":"Future","released":"2026-12-19"},{"id":"tt105","name":"Rerelease","released":"1993-12-02"}],"hasMore":false}"#)
+            default: throw SpoolError("Unexpected feed \(url.path)")
+            }
+        }
+        await state.refresh(catalog, at: launch)
+        #expect(state.status(for: .discover).date == launch)
+        #expect(state.listings.count == 4)
+        #expect(state.spotlight.map(\.id) == ["tt101","tt102"])
+        #expect(state.titles(state.feeds(.movie, tab: .releases), tab: .releases).map(\.id) == ["tt103"])
+        #expect(state.titles(state.feeds(.series, tab: .releases), tab: .releases).map(\.id) == ["tt102"])
+        #expect(state.episodes(onePerShow: false).map(\.episode.code) == ["S02E07","S01E01"])
+        MockProtocol.handle = { _, _ in Reply("unavailable", code: 503) }
+        await state.refresh(catalog, at: launch.addingTimeInterval(14399))
+        #expect(!state.status(for: .discover).failed)
+        #expect(state.episodes(onePerShow: true).first?.episode.code == "S02E08")
+        await state.refresh(catalog, at: launch.addingTimeInterval(14400))
+        #expect(state.status(for: .discover).failed)
+        #expect(state.status(for: .discover).date == launch)
+        #expect(state.spotlight.map(\.id) == ["tt101","tt102"])
+        MockProtocol.handle = { _, _ in Reply(#"{"metas":[{"id":"tt200","name":"New","description":"New title","releaseInfo":"2026"}]}"#) }
+        let retry = launch.addingTimeInterval(14402)
+        await state.refresh(catalog, at: retry)
+        #expect(state.status(for: .discover).failed)
+        await state.refresh(catalog, force: true, at: retry)
+        #expect(!state.status(for: .discover).failed && state.status(for: .discover).date == retry)
+        #expect(state.spotlight.first?.id == "tt200")
+        #expect(BrowseState.age(since: retry, now: retry.addingTimeInterval(720)) == "Updated 12 min ago")
+    }
+
+    @Test @MainActor func sparseYearPaginationAndRefreshAreAtomic() async throws {
+        let feed = CatalogFeed(kind: .movie, year: 2024, genre: "Drama")
+        let list = CatalogListing(feed)
+        let catalog = Catalog(session: URLSession(configuration: MockProtocol.config()))
+        let launch = Date()
+        MockProtocol.handle = { request, _ in
+            switch request.url?.path {
+            case "/catalog/movie/year/genre=2024.json":
+                return Reply(#"{"metas":[{"id":"tt1","name":"Comedy","releaseInfo":"2024","genres":["Comedy"]},{"id":"tt2","name":"Older","releaseInfo":"2023","genres":["Drama"]}],"hasMore":true}"#)
+            case "/catalog/movie/year/genre=2024&skip=2.json":
+                return Reply(#"{"metas":[{"id":"tt3","name":"A","year":2024,"genre":["Drama"]},{"id":"tt3","name":"A","year":2024,"genre":["Drama"]}],"hasMore":true}"#)
+            case "/catalog/movie/year/genre=2024&skip=4.json":
+                return Reply(#"{"metas":[{"id":"tt3","name":"A","year":2024,"genre":["Drama"]},{"id":"tt4","name":"B","year":2024,"genre":["Drama"]}],"hasMore":false}"#)
+            default: throw SpoolError("Bad cursor")
+            }
+        }
+        await list.load(catalog, now: launch)
+        #expect(list.page.titles.map(\.name) == ["A"] && list.page.count == 4 && list.page.hasMore)
+        await list.load(catalog, now: launch, more: true)
+        #expect(list.page.titles.map(\.name) == ["A","B"] && list.page.count == 6 && !list.page.hasMore)
+        await list.load(catalog, now: launch)
+        #expect(list.page.titles.map(\.name) == ["A","B"] && list.page.count == 6)
+        MockProtocol.handle = { request, _ in
+            if request.url?.path.contains("skip=") == true { return Reply("error", code: 500) }
+            return Reply(#"{"metas":[{"id":"tt8","name":"Changed","year":2024,"genre":["Drama"]}],"hasMore":true}"#)
+        }
+        await list.load(catalog, now: launch.addingTimeInterval(60))
+        #expect(list.problem != nil && list.lastSuccess == launch)
+        #expect(list.page.titles.map(\.name) == ["A","B"] && list.page.count == 6)
+    }
+}

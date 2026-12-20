@@ -2,6 +2,7 @@ import Foundation
 
 struct LibraryState: Codable, Sendable {
     var watchlist: [Title] = []
+    var sortOrders: [String: String]?
     var movies: [LocalMovie] = []
     /// Optional so libraries saved before playback queues still decode.
     var playQueue: [UUID]?

@@ -3,6 +3,7 @@ import SwiftUI
 struct DetailsView: View {
     @Environment(AppModel.self) private var model
     let initial: Title
+    var requested: Episode?
     @State private var details: TitleDetails?
     @State private var episode: Episode?
     @State private var releases: [Release] = []
@@ -82,7 +83,7 @@ struct DetailsView: View {
                         cachedOnly = false
                     }
                 }
-            }.padding(.horizontal, 32).padding(.bottom, 36)
+            }.padding(.horizontal, SpoolLayout.inset).padding(.bottom, 42).tracksToolbar()
         }
         .task(id: detailRetry) { await fetchDetails() }
         .task(id: "\(episode?.id ?? initial.id)-\(retry)") { await fetchReleases() }
@@ -92,21 +93,34 @@ struct DetailsView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 23) {
-            Artwork(url: title.poster).frame(width: 127, height: 190).clipShape(RoundedRectangle(cornerRadius: 10))
-                .shadow(color: .black.opacity(0.36), radius: 10, y: 6)
+        HStack(alignment: .center, spacing: 25) {
+            Artwork(url: title.poster, fallbackName: title.name)
+                .frame(width: 148, height: 222).clipShape(RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(Color.rule))
+                .shadow(color: .black.opacity(0.45), radius: 18, y: 8)
             VStack(alignment: .leading, spacing: 10) {
-                Text(title.kind == .series ? "TV Show" : (title.kind == .movie ? "Movie" : "Internet Archive")).eyebrow()
-                Text(title.name).font(.system(size: 30, weight: .bold)).tracking(-0.8).lineLimit(2).minimumScaleFactor(0.8)
+                HStack(spacing: 7) {
+                    Image(systemName: title.kind == .series ? "tv" : "film")
+                    Text(title.kind == .series ? "TV SHOW" : (title.kind == .movie ? "MOVIE" : "INTERNET ARCHIVE"))
+                        .tracking(1.5)
+                }.font(.system(size: 11, weight: .bold)).foregroundStyle(Color.orangeRed)
+                Text(title.name).font(.system(size: 43, weight: .bold)).tracking(-1.3).lineLimit(2).minimumScaleFactor(0.72)
+                    .fixedSize(horizontal: false, vertical: true).help(title.name)
                 TitleFacts(title: title)
                 if !title.overview.isEmpty {
-                    Text(title.overview).lineLimit(3).lineSpacing(3).font(.system(size: 14))
-                        .foregroundStyle(.white.opacity(0.79)).textSelection(.enabled).help(title.overview)
+                    Text(title.overview).lineLimit(3).lineSpacing(4).font(.system(size: 14.5))
+                        .foregroundStyle(.white.opacity(0.86)).textSelection(.enabled).help(title.overview)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let cast = details?.cast, !cast.isEmpty {
+                    Text("With " + cast.prefix(4).joined(separator: ", "))
+                        .lineLimit(1).font(.system(size: 13)).foregroundStyle(Color.soft)
+                        .help(cast.joined(separator: ", "))
                 }
                 HStack(spacing: 10) {
                     if let local {
                         Button { model.play(local) } label: {
-                            Label(local.canResume ? "Resume" : "Play", systemImage: "play.fill")
+                            Label([local.canResume ? "Resume" : "Play", episode?.code].compactMap { $0 }.joined(separator: " "), systemImage: "play.fill")
                         }.buttonStyle(ActionStyle(.primary))
                     }
                     WatchButton(title: title)
@@ -114,29 +128,21 @@ struct DetailsView: View {
                         Link("View on Archive ↗", destination: url).foregroundStyle(Color.soft).font(.system(size: 13, weight: .medium))
                     }
                 }.padding(.top, 5)
-            }.frame(maxWidth: 595, alignment: .leading)
+            }.frame(maxWidth: 515, alignment: .leading)
+                .shadow(color: .black.opacity(0.3), radius: 4, y: 1)
             Spacer(minLength: 0)
         }
-        .padding(26).frame(maxWidth: .infinity, minHeight: 246, alignment: .leading)
-        .background {
-            ZStack {
-                Color.plate
-                Artwork(url: title.background, showFallback: false).opacity(0.64)
-                LinearGradient(stops: [.init(color: .ink.opacity(0.95), location: 0),
-                                       .init(color: .ink.opacity(0.84), location: 0.54),
-                                       .init(color: .ink.opacity(0.33), location: 1)], startPoint: .leading, endPoint: .trailing)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).strokeBorder(Color.rule))
+        .padding(.top, SpoolLayout.toolbarHeight + 24).padding(.bottom, 22)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background { Backdrop(title: title, detailPage: true).padding(.horizontal, -SpoolLayout.inset) }
     }
 
     @ViewBuilder private var chooseEpisode: some View {
-        if let details, !details.episodes.isEmpty {
+        if let details, !details.episodes.isEmpty, details.episodes.contains(where: { $0.id == episode?.id }) {
             HStack(spacing: 12) {
                 let currentSeason = episode?.season ?? details.seasons.first ?? 1
                 let seasonEpisodes = details.episodes.filter { $0.season == currentSeason }
-                ValueMenu(value: currentSeason == 0 ? "Specials" : "Season \(currentSeason)") {
+                ValueMenu(value: currentSeason == 0 ? "Specials" : "Season \(currentSeason)", symbol: "square.stack") {
                     ForEach(details.seasons, id: \.self) { season in
                         Button(season == 0 ? "Specials" : "Season \(season)") {
                             episode = details.episodes.first { $0.season == season }
@@ -148,7 +154,7 @@ struct DetailsView: View {
                         Button(item.label) { episode = item }
                     }
                 }.frame(maxWidth: 350, alignment: .leading)
-                Spacer()
+                Spacer(minLength: 0)
                 let currentIndex = seasonEpisodes.firstIndex { $0.id == episode?.id } ?? 0
                 GlyphButton(symbol: "chevron.left", help: "Previous episode", solid: true) {
                     if currentIndex > 0 { episode = seasonEpisodes[currentIndex - 1] }
@@ -160,14 +166,18 @@ struct DetailsView: View {
                     model.panel = .season(Season(details, number: currentSeason))
                 } label: {
                     Label("Download season", systemImage: "arrow.down.to.line")
-                }.buttonStyle(ActionStyle(.primary, compact: true)).fixedSize()
-            }.plate(padding: 13)
+                }.buttonStyle(ActionStyle(.primary)).fixedSize()
+                .help("Choose quality for all \(seasonEpisodes.count) episodes")
+            }.padding(.bottom, 19).overlay(alignment: .bottom) { Divider() }
         } else if details != nil || detailProblem != nil {
             HStack(spacing: 18) {
                 Stepper("Season \(manualSeason)", value: $manualSeason, in: 0...9999).fixedSize()
                 Stepper("Episode \(manualNumber)", value: $manualNumber, in: 1...9999).fixedSize()
                 Button("Find episode") { episode = Episode(season: manualSeason, number: manualNumber, name: "") }
                     .buttonStyle(ActionStyle(.secondary, compact: true))
+                if let first = details?.episodes.first {
+                    Button("Use list") { episode = first }.buttonStyle(ActionStyle(.plain, compact: true))
+                }
             }.plate(padding: 13)
         }
     }
@@ -201,12 +211,21 @@ struct DetailsView: View {
 
     private func fetchDetails() async {
         detailProblem = nil
+        if let requested {
+            manualSeason = requested.season
+            manualNumber = requested.number
+            episode = requested
+        }
         do {
             let result = try await model.catalog.details(initial)
             try Task.checkCancellation()
             details = result
             if initial.kind == .series {
-                episode = result.episodes.first(where: { $0.season > 0 && $0.number > 0 }) ?? result.episodes.first
+                if let requested {
+                    episode = result.episodes.first { $0.id == requested.id } ?? requested
+                } else {
+                    episode = result.episodes.first(where: { $0.season > 0 && $0.number > 0 }) ?? result.episodes.first
+                }
             }
         } catch {
             if !Task.isCancelled { detailProblem = HTTP.friendly(error) }
@@ -262,11 +281,11 @@ private struct SourceRow: View {
     }
     var body: some View {
         HStack(spacing: 15) {
-            Text(badge).font(.system(size: 12, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
-                .foregroundStyle(Color.white).frame(width: 65, height: 31)
-                .background(Color.white.opacity(0.075), in: RoundedRectangle(cornerRadius: 7))
+            Text(badge).font(.system(size: 12, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(badge == "4K" ? Color.orangeRed : .white).frame(width: 62, height: 34)
+                .background((badge == "4K" ? Color.orangeRed : .white).opacity(badge == "4K" ? 0.12 : 0.065), in: RoundedRectangle(cornerRadius: 9))
             VStack(alignment: .leading, spacing: 7) {
-                Text(release.name).font(.system(size: 13.5, weight: .semibold)).lineLimit(1).truncationMode(.middle)
+                Text(release.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle)
                     .help([release.name, release.filename].compactMap { $0 }.joined(separator: "\n"))
                 HStack(spacing: 12) {
                     if isCached { Label("Cached", systemImage: "bolt.fill").foregroundStyle(Color.positive) }
@@ -279,6 +298,6 @@ private struct SourceRow: View {
             Spacer(minLength: 0)
             Button(action: action) { Label("Download", systemImage: "arrow.down.to.line") }
                 .buttonStyle(ActionStyle(.secondary, compact: true)).fixedSize()
-        }.padding(.horizontal, 17).padding(.vertical, 14)
+        }.padding(.horizontal, 17).padding(.vertical, 16)
     }
 }

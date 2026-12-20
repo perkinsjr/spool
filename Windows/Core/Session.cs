@@ -65,6 +65,26 @@ public sealed partial class Session
         if (Library.Watchlist.RemoveAll(f => f.Key == film.Key) == 0) Library.Watchlist.Insert(0,film);
         Save();
     }
+    public bool RemoveMovie(LibraryRemoval target, Action<string>? recycle = null)
+    {
+        if (Lock.Locked || !Library.Movies.Contains(target.Movie)) return false;
+        if (recycle != null)
+        {
+            if (!Save(false)) return false;
+            target.Recycle(recycle);
+        }
+        var index = Library.Movies.IndexOf(target.Movie);
+        var queued = Library.PlayQueue.IndexOf(target.Movie.Id);
+        Library.Remove(target.Movie);
+        if (Save()) return true;
+        if (recycle == null)
+        {
+            Library.Movies.Insert(index,target.Movie);
+            if (queued >= 0) Library.PlayQueue.Insert(queued,target.Movie.Id);
+        }
+        else Notification?.Invoke("Windows removed the video, but Spool couldn’t save your library. Check disk space and permissions.");
+        return false;
+    }
     public async Task Start()
     {
         if (Lock.Locked || closing) return;

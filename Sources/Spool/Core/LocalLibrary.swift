@@ -1,7 +1,45 @@
 import Foundation
 
+/// Snapshot the file named in the confirmation. A missing file, directory, link,
+/// or a replacement at the same path can still be forgotten, but never trashed.
+struct LocalVideoFile: Equatable {
+    private let path: URL
+    private let volume: UInt64
+    private let inode: UInt64
+    private let size: Int64
+    private let modified: Date
+
+    init?(_ movie: LocalMovie) {
+        let url = movie.path
+        guard url.isFileURL, !url.path.utf8.contains(0), url.lastPathComponent.isVideo,
+              let info = try? FileManager.default.attributesOfItem(atPath: url.path),
+              info[.type] as? FileAttributeType == .typeRegular,
+              let volume = info[.systemNumber] as? NSNumber, let inode = info[.systemFileNumber] as? NSNumber,
+              let size = info[.size] as? NSNumber, let modified = info[.modificationDate] as? Date,
+              movie.bytes == 0 || movie.bytes == size.int64Value else { return nil }
+        self.path = url
+        self.volume = volume.uint64Value
+        self.inode = inode.uint64Value
+        self.size = size.int64Value
+        self.modified = modified
+    }
+
+    func verifiedPath(for movie: LocalMovie) throws -> URL {
+        guard Self(movie) == self else {
+            throw SpoolError("The file changed or is unavailable. Check it in Finder before trying again.")
+        }
+        return path
+    }
+}
+
 extension LocalMovie {
     var isReadable: Bool { path.isFileURL && FileManager.default.isReadableFile(atPath: path.path) }
+
+    func matches(_ term: String) -> Bool {
+        term.isEmpty || title.localizedCaseInsensitiveContains(term) ||
+            path.lastPathComponent.localizedCaseInsensitiveContains(term) ||
+            playbackTitle.localizedCaseInsensitiveContains(term)
+    }
 
     var playbackTitle: String {
         guard let (show, episode) = LocalLibrary.identify(self) else { return title }
@@ -75,10 +113,6 @@ struct LocalLibrary {
         }
     }
 
-    enum Sort: String, CaseIterable {
-        case recent = "Recently added", played = "Last played", title = "Title", size = "File size"
-    }
-
     enum Entry: Identifiable {
         case video(LocalMovie)
         case show(LocalShow)
@@ -99,6 +133,12 @@ struct LocalLibrary {
             switch self {
             case .video(let movie): [movie]
             case .show(let show): show.movies
+            }
+        }
+        var title: Title? {
+            switch self {
+            case .video(let movie): movie.selection.title
+            case .show(let show): show.title
             }
         }
     }
@@ -156,17 +196,16 @@ struct LocalLibrary {
         return show
     }
 
-    func visible(filter: Filter, sort: Sort) -> [Entry] {
+    func visible(filter: Filter, sort: MediaSort) -> [Entry] {
         let matches = filter == .all ? entries : entries.filter { $0.movies.contains(where: filter.includes) }
         switch sort {
-        case .recent: return matches
-        case .title: return matches.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         case .played:
             func last(_ entry: Entry) -> Date { entry.movies.compactMap(\.lastPlayed).max() ?? .distantPast }
             return matches.sorted { last($0) > last($1) }
         case .size:
             func size(_ entry: Entry) -> Double { entry.movies.reduce(0) { $0 + Double($1.bytes) } }
             return matches.sorted { size($0) > size($1) }
+        default: return sort.ordered(matches, name: \.name, title: \.title)
         }
     }
 
@@ -175,7 +214,7 @@ struct LocalLibrary {
             .trimmingCharacters(in: .init(charactersIn: " -–—·["))
     }
 
-    fileprivate static func identify(_ movie: LocalMovie) -> (String, Episode)? {
+    static func identify(_ movie: LocalMovie) -> (String, Episode)? {
         let title = movie.selection.title
         if let title {
             guard title.kind == .series else { return nil }

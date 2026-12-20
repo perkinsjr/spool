@@ -4,10 +4,9 @@ import SwiftUI
 struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = LocalLibrary.Filter.all
-    @State private var sort = LocalLibrary.Sort.recent
     @State private var selectedSeason: Int?
-    @State private var removing: LocalMovie?
-    private let columns = [GridItem(.adaptive(minimum: 234, maximum: 385), spacing: 19, alignment: .top)]
+    @State private var removing: (movie: LocalMovie, file: LocalVideoFile?)?
+    private let columns = [GridItem(.adaptive(minimum: 260, maximum: 400), spacing: 18, alignment: .top)]
 
     var body: some View {
         let library = LocalLibrary(model.state.movies)
@@ -19,24 +18,34 @@ struct LibraryView: View {
                 } else {
                     overview(library)
                 }
-            }.padding(.horizontal, 32).padding(.bottom, 35)
+            }.padding(.horizontal, SpoolLayout.inset).padding(.bottom, 40).tracksToolbar()
         }
         .id(show?.id)
         .onChange(of: show?.id) { _, id in
             if id == nil { model.libraryShowID = nil }
         }
-        .alert("Remove from your library?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })) {
+        .alert("Remove from library?", isPresented: Binding(get: { removing != nil },
+            set: { if !$0 { removing = nil } }), presenting: removing) { target in
+            Button("Remove Only") { model.removeMovie(target.movie) }
+            if let file = target.file {
+                Button("Move to Trash", role: .destructive) { model.removeMovie(target.movie, trash: file) }
+            }
             Button("Cancel", role: .cancel) {}
-            Button("Remove", role: .destructive) { if let removing { model.removeMovie(removing) } }
-        } message: { Text("Spool will forget this video and its playback position. The file stays on your Mac.") }
+        } message: { target in
+            let choice = target.file == nil
+                ? "Spool can’t verify this file, so you can only remove its library entry."
+                : "Choose “Remove Only” to keep the file on your Mac."
+            Text("\(target.movie.path.path)\n\n\(choice) Removing this video clears its progress and takes it out of your queue. TorBox is unaffected.")
+        }
     }
 
     @ViewBuilder private func overview(_ library: LocalLibrary) -> some View {
+        @Bindable var model = model
         PageHeading(title: "On My Mac") {
             Button { model.showFolder() } label: { Label("Open folder", systemImage: "folder") }
                 .buttonStyle(ActionStyle(.plain, compact: true))
             Button { model.chooseMedia(videoOnly: true) } label: { Label("Add videos", systemImage: "plus") }
-                .buttonStyle(ActionStyle(.secondary, compact: true))
+                .buttonStyle(ActionStyle(.primary, compact: true))
         }
         if library.entries.isEmpty {
             EmptyPanel(icon: "play.rectangle.on.rectangle", title: "Your local library",
@@ -48,24 +57,25 @@ struct LibraryView: View {
                 ForEach(LocalLibrary.Filter.allCases, id: \.self) { option in
                     ChoicePill(title: option.rawValue, selected: filter == option) { filter = option }
                 }
-                Spacer()
-                ValueMenu(value: sort.rawValue) {
-                    ForEach(LocalLibrary.Sort.allCases, id: \.self) { option in
-                        Button(option.rawValue) { sort = option }
-                    }
-                }
+                Spacer(minLength: 0)
+                FilterField(text: $model.libraryFilter, prompt: "Find a video").frame(maxWidth: 185)
+                SortMenu(section: .library)
             }
-            let entries = library.visible(filter: filter, sort: sort)
+            let sort = model.sortOrder(for: .library)
+            let term = model.libraryFilter.trimmed
+            let entries = library.visible(filter: filter, sort: sort).filter { entry in
+                term.isEmpty || entry.name.localizedCaseInsensitiveContains(term) || entry.movies.contains { $0.matches(term) }
+            }
             if entries.isEmpty {
-                EmptyPanel(icon: "play.rectangle", title: "No videos here yet", description: "Change the filter to see your full library.", button: "Show all") { filter = .all }
+                EmptyPanel(icon: "play.rectangle", title: "No videos here yet", description: "Change the filter to see your full library.", button: "Show all") { filter = .all; model.libraryFilter = "" }
             } else {
                 LazyVGrid(columns: columns, spacing: 25) {
                     ForEach(entries) { entry in
                         switch entry {
                         case .video(let movie):
-                            MovieTile(movie: movie) { removing = movie }
+                            MovieTile(movie: movie, detail: sort.detail(entry.title)) { removing = (movie, LocalVideoFile(movie)) }
                         case .show(let show):
-                            ShowTile(show: show) {
+                            ShowTile(show: show, detail: sort.detail(entry.title)) {
                                 selectedSeason = show.preferredSeason(for: filter)
                                 model.libraryShowID = show.id
                             }
@@ -77,46 +87,53 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private func showPage(_ show: LocalShow) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Button { model.back() } label: {
-                Label("On My Mac", systemImage: "chevron.left")
-                    .font(.system(size: 13, weight: .medium)).foregroundStyle(Color.soft)
-            }.buttonStyle(.plain)
-            PageHeading(title: show.name) {
-                if let title = show.title {
-                    Button("Show details") { model.open(title) }.buttonStyle(ActionStyle(.plain, compact: true))
-                }
-            }
-        }
-        queueBar
         if let season = show.seasons.first(where: { $0.number == selectedSeason }) ?? show.seasons.first {
             let queued = season.isQueued(in: Set(model.state.playQueue ?? []))
-            HStack(spacing: 12) {
-                if show.seasons.count > 1 {
-                    ValueMenu(value: season.name) {
-                        ForEach(show.seasons) { option in
-                            Button(option.name) { selectedSeason = option.number }
+            VStack(alignment: .leading, spacing: 13) {
+                Label("ON MY MAC", systemImage: "desktopcomputer")
+                    .font(.system(size: 11, weight: .bold)).tracking(1.4).foregroundStyle(Color.orangeRed)
+                Text(show.name).font(.system(size: 42, weight: .bold)).tracking(-1.3)
+                    .lineLimit(2).minimumScaleFactor(0.75).frame(maxWidth: 550, alignment: .leading)
+                HStack(spacing: 12) {
+                    if show.seasons.count > 1 {
+                        ValueMenu(value: season.name) {
+                            ForEach(show.seasons) { option in
+                                Button(option.name) { selectedSeason = option.number }
+                            }
                         }
+                    } else {
+                        Text(season.name).font(.system(size: 15, weight: .semibold))
                     }
-                } else {
-                    Text(season.name).font(.system(size: 19, weight: .bold))
+                    Text("\(season.watched) of \(season.count) watched")
+                        .font(.system(size: 13)).foregroundStyle(Color.soft).lineLimit(1)
+                    WatchProgress(value: Double(season.watched) / Double(max(season.count, 1))).frame(width: 110)
                 }
-                Text("\(season.watched) of \(season.count) watched")
-                    .font(.system(size: 13)).foregroundStyle(Color.muted).lineLimit(1)
-                Spacer(minLength: 0)
-                Button { model.queueSeason(season) } label: {
-                    Label(queued ? "Queued" : "Queue season", systemImage: queued ? "checkmark" : "text.badge.plus")
-                }.buttonStyle(ActionStyle(.secondary, compact: true)).disabled(queued)
-                Button { model.playSeason(season) } label: {
-                    Label(season.playLabel, systemImage: "play.fill")
-                }.buttonStyle(ActionStyle(.primary, compact: true))
-                    .help("Replace the queue and play from the first saved episode")
+                HStack(spacing: 10) {
+                    Button { model.playSeason(season) } label: {
+                        Label(season.playLabel, systemImage: "play.fill")
+                    }.buttonStyle(ActionStyle(.primary))
+                        .help("Replace the queue and play from the first saved episode")
+                    Button { model.queueSeason(season) } label: {
+                        Label(queued ? "Queued" : "Queue season", systemImage: queued ? "checkmark" : "text.badge.plus")
+                    }.buttonStyle(ActionStyle(.glass)).disabled(queued)
+                    if let title = show.title {
+                        Button("Show details") { model.open(title) }.buttonStyle(ActionStyle(.plain, compact: true))
+                    }
+                }.padding(.top, 8)
             }
-            LazyVGrid(columns: columns, spacing: 25) {
+            .padding(.top, SpoolLayout.toolbarHeight + 16).padding(.bottom, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                Backdrop(title: show.title, detailPage: true, local: season.episodes.first?.movie)
+                    .padding(.horizontal, -SpoolLayout.inset)
+            }
+            queueBar
+            LazyVStack(spacing: 0) {
                 ForEach(season.episodes) { item in
-                    MovieTile(movie: item.movie, episodeLabel: item.label, playFromHere: {
-                        model.playSeason(season, from: item)
-                    }) { removing = item.movie }
+                    EpisodeRow(item: item, playFromHere: { model.playSeason(season, from: item) }) {
+                        removing = (item.movie, LocalVideoFile(item.movie))
+                    }
+                    if item.id != season.episodes.last?.id { Divider().padding(.leading, 108) }
                 }
             }
         }
@@ -151,6 +168,7 @@ private struct ShowTile: View {
     @Environment(AppModel.self) private var model
     @State private var hovered = false
     let show: LocalShow
+    let detail: String?
     let open: () -> Void
 
     var body: some View {
@@ -158,7 +176,7 @@ private struct ShowTile: View {
         let resume = show.seasons.flatMap(\.episodes).filter(\.movie.canResume)
             .max { ($0.movie.lastPlayed ?? .distantPast) < ($1.movie.lastPlayed ?? .distantPast) }
         let seasons = show.seasons.count == 1 ? (show.seasons.first?.name ?? "") : "\(show.seasons.count) seasons"
-        let subtitle = "\(seasons)  ·  \(count) episode\(count == 1 ? "" : "s")"
+        let subtitle = [detail, seasons, "\(count) episode\(count == 1 ? "" : "s")"].compactMap { $0 }.joined(separator: "  ·  ")
         Button(action: open) {
             VStack(alignment: .leading, spacing: 10) {
                 Rectangle().fill(Color.plate)
@@ -216,8 +234,7 @@ private struct MovieTile: View {
     @Environment(AppModel.self) private var model
     @State private var hovered = false
     var movie: LocalMovie
-    var episodeLabel: String? = nil
-    var playFromHere: (() -> Void)? = nil
+    var detail: String? = nil
     let remove: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -234,16 +251,14 @@ private struct MovieTile: View {
                     }
                     .overlay(alignment: .bottomTrailing) {
                         if movie.finished || movie.canResume {
-                            Text(movie.finished ? "Watched" : "Resume \(Format.time(movie.position))")
+                            Text(movie.finished ? "Watched" : movie.remainingLabel)
                                 .font(.caption.weight(.medium)).padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6)).padding(9)
+                                .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6)).padding(.trailing, 11).padding(.bottom, movie.canResume ? 23 : 10)
                         }
                     }
                     .overlay(alignment: .bottomLeading) {
                         if movie.canResume {
-                            GeometryReader { geo in
-                                Rectangle().fill(Color.orangeRed).frame(width: geo.size.width * movie.progress)
-                            }.frame(height: 4)
+                            WatchProgress(value: movie.progress).padding(.horizontal, 12).padding(.bottom, 10)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -252,19 +267,94 @@ private struct MovieTile: View {
             }.buttonStyle(.plain).onHover { hovered = $0 }.accessibilityLabel((movie.canResume ? "Resume " : "Play ") + movie.title)
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(episodeLabel ?? movie.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle).help(movie.path.lastPathComponent)
-                    Text("\(movie.path.pathExtension.uppercased())  ·  \(Format.bytes(movie.bytes))")
+                    Text(movie.title).font(.system(size: 14, weight: .semibold)).lineLimit(1).truncationMode(.middle).help(movie.path.lastPathComponent)
+                    Text([detail, movie.path.pathExtension.uppercased(), Format.bytes(movie.bytes)].compactMap { $0 }.joined(separator: "  ·  "))
                         .font(.system(size: 12)).foregroundStyle(Color.muted)
                 }
                 Spacer()
-                Menu { actions } label: { Image(systemName: "ellipsis").frame(width: 26, height: 21) }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Video options")
+                MovieOptions(movie: movie, remove: remove)
             }
         }
-        .contextMenu { actions }
+        .contextMenu { MovieActions(movie: movie, remove: remove) }
     }
+}
 
-    @ViewBuilder private var actions: some View {
+private struct EpisodeRow: View {
+    @Environment(AppModel.self) private var model
+    @State private var hovered = false
+    let item: LocalEpisode
+    let playFromHere: () -> Void
+    let remove: () -> Void
+    private var movie: LocalMovie { item.movie }
+    var body: some View {
+        let name = item.episode.name.trimmed.isEmpty ? "Episode \(item.episode.number)" : item.episode.name
+        let status = movie.canResume ? movie.remainingLabel : (movie.finished ? "Watched" : "")
+        let available = movie.isReadable
+        HStack(spacing: 16) {
+            ZStack {
+                (movie.canResume ? Color.orangeRed : Color.white).opacity(movie.canResume ? 0.12 : 0.05)
+                LocalStill(movie: movie, maximumWidth: 200, dimming: 0.42)
+                Text(String(format: "%02d", item.episode.number))
+                    .font(.system(size: 18, weight: .semibold, design: .rounded)).monospacedDigit()
+                    .foregroundStyle(movie.canResume ? Color.orangeRed : .white.opacity(0.85))
+                    .shadow(color: .black.opacity(0.65), radius: 3, y: 1)
+            }
+            .frame(width: 78, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            VStack(alignment: .leading, spacing: 6) {
+                Text(name).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(movie.path.lastPathComponent)
+                HStack(spacing: 8) {
+                    if !available {
+                        Text("File missing").foregroundStyle(.red)
+                    } else if movie.finished {
+                        Label(status, systemImage: "checkmark.circle.fill").foregroundStyle(Color.positive)
+                    } else if movie.canResume {
+                        Text(status).foregroundStyle(Color.orangeRed)
+                    }
+                    Text("\(movie.path.pathExtension.uppercased())  ·  \(Format.bytes(movie.bytes))").foregroundStyle(Color.muted)
+                }.font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            if movie.canResume {
+                WatchProgress(value: movie.progress).frame(maxWidth: 160)
+                    .accessibilityHidden(true)
+            }
+            Button { model.play(movie) } label: {
+                Label(movie.canResume ? "Resume" : "Play", systemImage: "play.fill")
+            }
+            .buttonStyle(ActionStyle(movie.canResume ? .primary : .secondary, compact: true))
+            .disabled(!available).fixedSize().accessibilityLabel("\(movie.canResume ? "Resume" : "Play") \(name)")
+            MovieOptions(movie: movie, playFromHere: playFromHere, remove: remove)
+        }
+        .padding(.vertical, 14).padding(.horizontal, 15)
+        .background((movie.canResume ? Color.orangeRed : .white).opacity(hovered ? 0.08 : (movie.canResume ? 0.055 : 0)),
+                    in: RoundedRectangle(cornerRadius: 14))
+        .contentShape(Rectangle())
+        .onHover { hovered = $0 }
+        .contextMenu { MovieActions(movie: movie, playFromHere: playFromHere, remove: remove) }
+    }
+}
+
+private struct MovieOptions: View {
+    let movie: LocalMovie
+    var playFromHere: (() -> Void)?
+    let remove: () -> Void
+    var body: some View {
+        Menu { MovieActions(movie: movie, playFromHere: playFromHere, remove: remove) } label: {
+            Image(systemName: "ellipsis").font(.system(size: 16, weight: .bold))
+                .foregroundStyle(Color.soft).frame(width: 28, height: 26).contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .fixedSize().help("Video options").accessibilityLabel("Video options for \(movie.title)")
+    }
+}
+
+private struct MovieActions: View {
+    @Environment(AppModel.self) private var model
+    let movie: LocalMovie
+    var playFromHere: (() -> Void)?
+    let remove: () -> Void
+    var body: some View {
         Button(movie.canResume ? "Resume" : "Play") { model.play(movie) }
         if movie.canResume {
             Button("Play from beginning") {
@@ -276,37 +366,71 @@ private struct MovieTile: View {
         if let playFromHere { Button("Play from here", action: playFromHere) }
         Button("Add to queue") { model.addToQueue(movie) }
         Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([movie.path]) }
-        if let title = movie.selection.title { Button("Show title details") { model.open(title) } }
+        if let title = movie.selection.title { Button("Show title details") { model.open(title, episode: movie.selection.episode) } }
         Divider()
         Button("Remove from library…", role: .destructive, action: remove)
     }
 }
 
-private struct LocalThumbnail: View {
+/// Reading a single still never starts a player. A missing decoder (for example,
+/// for some MKV files) leaves the artwork or episode number underneath intact.
+struct LocalStill: View {
     let movie: LocalMovie
-    var showName: String?
+    var maximumWidth: CGFloat = 730
+    var dimming = 0.0
     @State private var still: CGImage?
 
     var body: some View {
-        ZStack {
+        GeometryReader { geo in
             if let still {
-                GeometryReader { geo in
-                    Image(decorative: still, scale: 1).resizable().scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                }.clipped()
-            } else {
-                Artwork(url: movie.selection.title?.background, symbol: showName == nil ? "film" : "tv", fallbackName: showName)
+                Image(decorative: still, scale: 1).resizable().scaledToFill()
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .overlay(Color.black.opacity(dimming))
             }
         }
-        .allowsHitTesting(false)
+        .clipped().allowsHitTesting(false).accessibilityHidden(true)
         .task(id: movie.path) {
             still = nil
-            let asset = AVURLAsset(url: movie.path)
-            let generator = AVAssetImageGenerator(asset: asset)
+            guard movie.isReadable else { return }
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: movie.path))
             generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 730, height: 410)
+            generator.maximumSize = CGSize(width: maximumWidth, height: maximumWidth * 9 / 16)
             let time = CMTime(seconds: movie.canResume ? movie.position : 4, preferredTimescale: 600)
             if let result = try? await generator.image(at: time), !Task.isCancelled { still = result.image }
         }
+    }
+}
+
+struct LocalThumbnail: View {
+    let movie: LocalMovie
+    var showName: String?
+
+    var body: some View {
+        let name = showName ?? LocalLibrary.identify(movie)?.0 ?? movie.title
+        ZStack {
+            LocalArtwork(name: name)
+            if let url = movie.selection.title?.background {
+                Artwork(url: url, showFallback: false)
+            }
+            LocalStill(movie: movie)
+        }
+        .clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// Imported files need a recognizable cover even when there is no catalog ID.
+struct LocalArtwork: View {
+    let name: String
+    var body: some View {
+        let hue = Double(name.utf8.reduce(0) { ($0 * 31 + Int($1)) % 360 }) / 360
+        let shade = Color(hue: hue, saturation: 0.49, brightness: 0.44)
+        LinearGradient(colors: [.plate, shade], startPoint: .bottomLeading, endPoint: .topTrailing)
+            .overlay(alignment: .trailing) {
+                GeometryReader { geo in
+                    BrandMark().frame(width: geo.size.height * 1.1, height: geo.size.height * 1.1)
+                        .rotationEffect(.degrees(-14)).opacity(0.19)
+                        .position(x: geo.size.width * 0.82, y: geo.size.height * 0.40)
+                }
+            }.clipped()
     }
 }

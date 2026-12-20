@@ -28,6 +28,8 @@ public sealed class SeasonSources(Season season, int generation, HashSet<string>
 {
     public static readonly string[] Qualities = ["4K","1080p","720p","480p"];
 
+    public bool AlreadySaved => season.Episodes.All(e => existing.Contains(e.Code));
+
     public int Available(string quality, bool cachedOnly) => sources.Values.Count(releases =>
         releases.Any(r => r.Quality == quality && r.Input.Hash is {} hash && (!cachedOnly || cached.Contains(hash))));
 

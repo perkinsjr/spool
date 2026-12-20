@@ -1,8 +1,25 @@
 import AppKit
+import Libmpv
 import Testing
 @testable import Spool
 
 @MainActor @Suite struct PlaybackTests {
+    @Test func embeddedPlayerStartsWithNoLuaClients() throws {
+        let mpv = try #require(mpv_create())
+        defer { mpv_terminate_destroy(mpv) }
+        try #require(PlaybackEngine.disableScripts(mpv))
+        // Exercise the linked mpv build without opening a video or audio device.
+        try #require(mpv_set_option_string(mpv, "vo", "null") >= 0)
+        try #require(mpv_set_option_string(mpv, "ao", "null") >= 0)
+        try #require(mpv_initialize(mpv) >= 0)
+        for name in ["config", "load-scripts", "osc", "ytdl", "load-stats-overlay", "load-console",
+                     "load-auto-profiles", "load-select", "load-positioning", "load-commands", "load-context-menu"] {
+            let raw = try #require(mpv_get_property_string(mpv, "options/\(name)"))
+            defer { mpv_free(raw) }
+            #expect(String(cString: raw) == "no", "Unexpected mpv setting for \(name)")
+        }
+    }
+
     /// Plain placeholder files exercise the model without launching a decoder or opening a window.
     private func withLibrary(_ check: (AppModel, LocalSeason, LocalSeason) throws -> Void) throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("SpoolPlayback-\(UUID())")

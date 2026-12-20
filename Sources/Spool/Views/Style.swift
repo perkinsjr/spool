@@ -1,15 +1,40 @@
 import SwiftUI
 
 extension Color {
-    static let ink = Color(red: 0.049, green: 0.050, blue: 0.059)
-    static let rail = Color(red: 0.073, green: 0.074, blue: 0.086)
-    static let plate = Color(red: 0.106, green: 0.108, blue: 0.122)
-    static let raised = Color(red: 0.146, green: 0.147, blue: 0.165)
-    static let orangeRed = Color(red: 1.0, green: 0.402, blue: 0.202)
-    static let soft = Color(white: 0.72)
-    static let muted = Color(red: 0.566, green: 0.57, blue: 0.612)
-    static let rule = Color.white.opacity(0.085)
-    static let positive = Color(red: 0.34, green: 0.83, blue: 0.60)
+    static let ink = Color(red: 0.043, green: 0.047, blue: 0.063)
+    static let rail = Color(red: 0.067, green: 0.071, blue: 0.090)
+    static let plate = Color(red: 0.094, green: 0.102, blue: 0.125)
+    static let raised = Color(red: 0.141, green: 0.149, blue: 0.18)
+    static let orangeRed = Color(red: 1, green: 0.445, blue: 0.25)
+    static let soft = Color(red: 0.77, green: 0.78, blue: 0.82)
+    static let muted = Color(red: 0.61, green: 0.62, blue: 0.68)
+    static let rule = Color.white.opacity(0.10)
+    static let positive = Color(red: 0.41, green: 0.87, blue: 0.69)
+}
+
+enum SpoolLayout {
+    static let inset: CGFloat = 36
+    static let toolbarHeight: CGFloat = 82
+    static let posterGap: CGFloat = 16
+    static let tileRadius: CGFloat = 14
+}
+
+struct ToolbarShade: PreferenceKey {
+    // Keep a real zero (a detail screen at the top) distinct from siblings without a backdrop.
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) { value = nextValue() ?? value }
+}
+
+extension View {
+    /// Blend the fixed toolbar into the page as the backdrop scrolls out of view.
+    func tracksToolbar() -> some View {
+        background {
+            GeometryReader { geometry in
+                Color.clear.preference(key: ToolbarShade.self,
+                    value: min(1, max(0, -geometry.frame(in: .scrollView).minY / 64)))
+            }
+        }
+    }
 }
 
 struct BrandMark: View {
@@ -27,18 +52,24 @@ struct ActionStyle: ButtonStyle {
     enum Kind { case primary, secondary, glass, plain, danger }
     let kind: Kind
     var compact: Bool
-    init(_ kind: Kind = .secondary, compact: Bool = false) { self.kind = kind; self.compact = compact }
+    var height: CGFloat
+    init(_ kind: Kind = .secondary, compact: Bool = false, prominent: Bool = false, height: CGFloat? = nil) {
+        self.kind = kind; self.compact = compact
+        self.height = height ?? (compact ? 34 : prominent ? 46 : 40)
+    }
 
     func makeBody(configuration: Configuration) -> some View {
-        StyledLabel(configuration: configuration, kind: kind, compact: compact)
+        StyledLabel(configuration: configuration, kind: kind, compact: compact, height: height)
     }
 
     private struct StyledLabel: View {
         @Environment(\.isEnabled) private var enabled
         @State private var hovered = false
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
         var configuration: Configuration
         var kind: Kind
         var compact: Bool
+        var height: CGFloat
         var foreground: Color {
             switch kind {
             case .primary: .black.opacity(0.92)
@@ -50,7 +81,7 @@ struct ActionStyle: ButtonStyle {
         var background: Color {
             switch kind {
             case .primary: .orangeRed
-            case .glass: .white.opacity(0.14)
+            case .glass: .ink.opacity(0.58)
             case .secondary: .raised
             case .danger: .red.opacity(0.09)
             case .plain: .clear
@@ -62,18 +93,27 @@ struct ActionStyle: ButtonStyle {
                 .foregroundStyle(foreground)
                 .lineLimit(1)
                 .padding(.horizontal, kind == .plain ? 5 : (compact ? 12 : 17))
-                .frame(height: compact ? 32 : 40)
-                .background(background, in: RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous))
+                .frame(height: height)
+                .background {
+                    let shape = RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous)
+                    shape.fill(background)
+                    if kind == .primary {
+                        shape.fill(LinearGradient(colors: [.white.opacity(0.11), .clear], startPoint: .top, endPoint: .bottom))
+                        shape.strokeBorder(.white.opacity(0.13))
+                    }
+                }
                 .overlay {
                     if kind == .secondary || kind == .glass {
-                        RoundedRectangle(cornerRadius: compact ? 8 : 10, style: .continuous).strokeBorder(Color.white.opacity(0.09))
+                        RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous).strokeBorder(Color.white.opacity(kind == .glass ? 0.25 : 0.09))
                     }
                 }
                 .contentShape(Rectangle())
-                .brightness(hovered && enabled ? 0.065 : 0)
+                .brightness(hovered && enabled ? 0.075 : 0)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.982 : 1)
                 .opacity(!enabled ? 0.4 : (configuration.isPressed ? 0.7 : 1))
                 .onHover { hovered = $0 }
-                .animation(.easeOut(duration: 0.12), value: hovered)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: configuration.isPressed)
         }
     }
 }
@@ -98,6 +138,31 @@ struct GlyphButton: View {
     }
 }
 
+struct EmptyArtwork: View {
+    var symbol: String
+    var body: some View {
+        ZStack {
+            RadialGradient(colors: [Color.orangeRed.opacity(0.14), .clear], center: .center, startRadius: 15, endRadius: 92)
+                .frame(width: 184, height: 184)
+            ForEach([-1.0, 1.0], id: \.self) { direction in
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(Color.raised.gradient).frame(width: 58, height: 73)
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12)))
+                    .rotationEffect(.degrees(15 * direction))
+                    .offset(x: 26 * direction, y: 4)
+            }
+            RoundedRectangle(cornerRadius: 16)
+                .fill(LinearGradient(colors: [Color(red: 0.32, green: 0.20, blue: 0.16), .plate],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .frame(width: 66, height: 82)
+                .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Color.orangeRed.opacity(0.37)))
+                .shadow(color: .black.opacity(0.44), radius: 10, y: 8)
+                .overlay(Image(systemName: symbol).font(.system(size: 27, weight: .medium)).foregroundStyle(Color.orangeRed))
+        }
+        .frame(height: 100).accessibilityHidden(true)
+    }
+}
+
 struct EmptyPanel: View {
     let icon: String
     let title: String
@@ -106,15 +171,14 @@ struct EmptyPanel: View {
     var action: (() -> Void)? = nil
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 30, weight: .regular)).foregroundStyle(Color.muted)
-                .frame(width: 72, height: 72).background(.white.opacity(0.045), in: Circle()).padding(.bottom, 4)
-            Text(title).font(.system(size: 21, weight: .semibold))
+            EmptyArtwork(symbol: icon).padding(.bottom, 8)
+            Text(title).font(.system(size: 23, weight: .bold)).tracking(-0.6)
             Text(description).font(.system(size: 14)).foregroundStyle(Color.soft)
                 .multilineTextAlignment(.center).lineSpacing(3).frame(maxWidth: 370).fixedSize(horizontal: false, vertical: true)
             if let button, let action {
                 Button(button, action: action).buttonStyle(ActionStyle(.primary)).padding(.top, 10)
             }
-        }.padding(.vertical, 45).frame(maxWidth: .infinity)
+        }.padding(.vertical, 48).frame(maxWidth: .infinity)
     }
 }
 
@@ -132,19 +196,39 @@ struct InlineError: View {
     }
 }
 
+struct FilterField: View {
+    @Binding var text: String
+    var prompt: String
+    @FocusState private var focused: Bool
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
+                .foregroundStyle(focused ? Color.orangeRed : Color.muted)
+            TextField(prompt, text: $text).textFieldStyle(.plain).focused($focused).accessibilityLabel(prompt)
+                .onExitCommand { text = ""; focused = false }
+            if !text.isEmpty {
+                GlyphButton(symbol: "xmark.circle.fill", help: "Clear filter", size: 21, tint: .muted) { text = "" }
+            }
+        }
+        .padding(.horizontal, 12).frame(height: 36)
+        .background(Color.plate, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(focused ? Color.orangeRed : Color.rule))
+    }
+}
+
 struct SectionHeading: View {
     let title: String
     var count: Int? = nil
     var action: (() -> Void)? = nil
     var body: some View {
         HStack(alignment: .center, spacing: 10) {
-            Text(title).font(.system(size: 22, weight: .bold)).tracking(-0.55)
+            Text(title).font(.system(size: 23, weight: .bold)).tracking(-0.7).accessibilityAddTraits(.isHeader)
             if let count { Text("\(count)").font(.system(size: 14, weight: .medium)).foregroundStyle(Color.muted) }
             Spacer()
             if let action {
                 Button(action: action) {
                     HStack(spacing: 6) {
-                        Text("View all")
+                        Text("See all")
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .bold))
                     }
                 }.buttonStyle(ActionStyle(.plain, compact: true))
@@ -158,7 +242,7 @@ struct PageHeading<Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     var body: some View {
         HStack(alignment: .center) {
-            Text(title).font(.system(size: 32, weight: .bold)).tracking(-0.9).lineLimit(1)
+            Text(title).font(.system(size: 34, weight: .bold)).tracking(-1.0).lineLimit(1).accessibilityAddTraits(.isHeader)
             Spacer()
             trailing
         }.padding(.vertical, 4)
@@ -174,8 +258,8 @@ struct ChoicePill: View {
         Button(action: action) {
             Text(title).font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(selected ? Color.ink : Color.soft)
-                .padding(.horizontal, 14).frame(height: 32)
-                .background(selected ? Color.white : (hovered ? .raised : .plate), in: Capsule())
+                .padding(.horizontal, 15).frame(height: 35)
+                .background(selected ? Color.white : (hovered ? .raised : .clear), in: Capsule())
                 .contentShape(Capsule())
         }.buttonStyle(.plain).onHover { hovered = $0 }
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -185,16 +269,42 @@ struct ChoicePill: View {
 struct ValueMenu<Content: View>: View {
     var value: String
     var maxWidth: CGFloat? = nil
+    var symbol: String? = nil
     @ViewBuilder var content: Content
     var body: some View {
         Menu(content: { content }) {
-            HStack(spacing: 10) {
+            HStack(spacing: 9) {
+                if let symbol {
+                    Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Color.soft)
+                }
                 Text(value).lineLimit(1).truncationMode(.tail)
-                Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-            }.font(.system(size: 13, weight: .medium)).frame(maxWidth: maxWidth)
-                .padding(.horizontal, 13).frame(height: 34)
-                .background(Color.raised, in: RoundedRectangle(cornerRadius: 9))
-        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize(horizontal: maxWidth == nil, vertical: true)
+                if maxWidth != nil { Spacer(minLength: 0) }
+                Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold)).foregroundStyle(Color.soft)
+            }
+            .font(.system(size: 13, weight: .medium))
+            .frame(maxWidth: maxWidth)
+            .padding(.horizontal, 13).frame(height: 36)
+            .background(Color.plate, in: RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.rule))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+        .fixedSize(horizontal: maxWidth == nil, vertical: true)
+    }
+}
+
+struct SortMenu: View {
+    @Environment(AppModel.self) private var model
+    let section: SortSection
+
+    var body: some View {
+        let current = model.sortOrder(for: section)
+        let label = section == .movies || section == .shows ? "Sort loaded titles" : "Sort by"
+        ValueMenu(value: current.label, symbol: "arrow.up.arrow.down") {
+            Picker(label, selection: Binding(get: { current }, set: { model.setSortOrder($0, for: section) })) {
+                ForEach(section.options, id: \.self) { order in Text(order.label).tag(order) }
+            }.pickerStyle(.inline)
+        }.accessibilityLabel("Sort by \(current.label)").help(label)
     }
 }
 

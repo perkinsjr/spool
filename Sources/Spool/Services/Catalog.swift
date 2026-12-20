@@ -14,39 +14,67 @@ struct Catalog: Sendable {
 
     func browse(_ kind: MediaKind, search: String = "", genre: String = "", skip: Int = 0) async throws -> [Title] {
         if kind == .archive { return try await archiveSearch(search, skip: skip) }
+        return try await page(CatalogFeed(kind: kind, genre: genre), search: search, skip: skip).titles
+    }
+
+    func page(_ feed: CatalogFeed, search: String = "", skip: Int = 0) async throws -> CatalogPage {
+        let kind = feed.kind
         let query = search.trimmed
         var parts: [String] = []
         if !query.isEmpty { parts.append("search=\(query.asComponent)") }
-        if !genre.isEmpty { parts.append("genre=\(genre.asComponent)") }
+        if let year = feed.year { parts.append("genre=\(year)") }
+        else if !feed.genre.isEmpty { parts.append("genre=\(feed.genre.asComponent)") }
         if skip > 0 { parts.append("skip=\(skip)") }
         let args = parts.isEmpty ? "" : "/" + parts.joined(separator: "&")
-        let url = "https://v3-cinemeta.strem.io/catalog/\(kind.rawValue)/top\(args).json"
+        let endpoint = feed.year == nil ? "top" : "year"
+        let url = "https://v3-cinemeta.strem.io/catalog/\(kind.rawValue)/\(endpoint)\(args).json"
         let root = try await json(url)
         guard let items = root["metas"] as? [[String: Any]] else { throw SpoolError("No catalog data was available.") }
-        var titles = items.compactMap { Self.title($0, kind: kind) }
+        var ids = Set<String>()
+        var titles = [Title]()
+        var episodes = [AiredEpisode]()
+        for item in items {
+            guard var title = Self.title(item, kind: kind) else { continue }
+            let videos = item["videos"] as? [[String: Any]] ?? []
+            if kind == .series, title.released == nil,
+               let premiere = videos.first(where: { Self.episode($0)?.id == "1:1" }) {
+                title.released = Title.releaseDay(Self.string(premiere["released"] ?? premiere["firstAired"]))
+            }
+            guard feed.matches(title), ids.insert(title.id).inserted else { continue }
+            titles.append(title)
+            if kind == .series, query.isEmpty, feed.genre.isEmpty {
+                for video in videos {
+                    guard let episode = Self.episode(video),
+                          let date = AiredEpisode.timestamp(Self.string(video["released"] ?? video["firstAired"])) else { continue }
+                    episodes.append(AiredEpisode(show: title, episode: episode, aired: date))
+                }
+            }
+        }
         if !query.isEmpty, skip == 0, kind == .movie {
             for film in Self.openFilms where film.name.localizedCaseInsensitiveContains(query) && !titles.contains(where: { $0.id == film.id }) {
                 titles.insert(film, at: 0)
             }
         }
-        var ids = Set<String>()
-        return titles.filter { ids.insert($0.id).inserted }
+        return CatalogPage(titles: titles, episodes: episodes, count: items.count,
+                           hasMore: (root["hasMore"] as? Bool) ?? (items.count >= 25))
+    }
+
+    private static func episode(_ video: [String: Any]) -> Episode? {
+        guard let season = video["season"] as? Int, (0...999).contains(season),
+              let number = (video["episode"] ?? video["number"]) as? Int, (0...9999).contains(number) else { return nil }
+        return Episode(season: season, number: number, name: (video["name"] ?? video["title"]) as? String ?? "")
     }
 
     func details(_ title: Title) async throws -> TitleDetails {
         if title.kind == .archive { return TitleDetails(title: title) }
         let root = try await json("https://v3-cinemeta.strem.io/meta/\(title.kind.rawValue)/\(title.id.asComponent).json")
-        guard let meta = root["meta"] as? [String: Any], let detail = Self.title(meta, kind: title.kind) else {
+        guard let meta = root["meta"] as? [String: Any], let detail = Self.title(meta, kind: title.kind), detail.id == title.id else {
             throw SpoolError("Couldn’t find details for this title.")
         }
         let videos = meta["videos"] as? [[String: Any]] ?? []
         var seen = Set<String>()
-        let episodes = videos.compactMap { video -> Episode? in
-            guard let season = video["season"] as? Int, season >= 0,
-                  let number = (video["episode"] ?? video["number"]) as? Int, number >= 0 else { return nil }
-            let item = Episode(season: season, number: number, name: (video["name"] ?? video["title"]) as? String ?? "")
-            return seen.insert(item.id).inserted ? item : nil
-        }.sorted { ($0.season, $0.number) < ($1.season, $1.number) }
+        let episodes = videos.compactMap(Self.episode).filter { seen.insert($0.id).inserted }
+            .sorted { ($0.season, $0.number) < ($1.season, $1.number) }
         return TitleDetails(title: detail, episodes: episodes, cast: meta["cast"] as? [String] ?? [], directors: meta["director"] as? [String] ?? [])
     }
 
@@ -55,7 +83,8 @@ struct Catalog: Sendable {
               let name = raw["name"] as? String, !name.isEmpty else { return nil }
         return Title(id: id, kind: kind, name: name, year: string(raw["releaseInfo"] ?? raw["year"]),
                      rating: string(raw["imdbRating"]), genres: (raw["genres"] ?? raw["genre"]) as? [String] ?? [],
-                     runtime: string(raw["runtime"]), overview: string(raw["description"]))
+                     runtime: string(raw["runtime"]), overview: string(raw["description"]),
+                     released: Title.releaseDay(string(raw["released"])))
     }
 
     static func openSources(for title: Title) -> [Release] {
@@ -100,7 +129,7 @@ struct Catalog: Sendable {
         let words = term.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator: " ")
         var q = "mediatype:movies AND (collection:feature_films OR collection:classic_tv OR collection:animationandcartoons OR collection:opensource_movies) AND NOT access-restricted-item:true"
         if !words.isEmpty { q += " AND title:(\"\(words)\")" }
-        let url = "https://archive.org/advancedsearch.php?q=\(q.asComponent)&fl%5B%5D=identifier,title,year&sort%5B%5D=downloads%20desc&rows=30&page=\(1 + skip / 30)&output=json"
+        let url = "https://archive.org/advancedsearch.php?q=\(q.asComponent)&fl%5B%5D=identifier,title,year,date&sort%5B%5D=downloads%20desc&rows=30&page=\(1 + skip / 30)&output=json"
         let root = try await json(url)
         guard let result = root["response"] as? [String: Any], let items = result["docs"] as? [[String: Any]] else {
             throw SpoolError("Internet Archive couldn’t return the results.")
@@ -108,7 +137,8 @@ struct Catalog: Sendable {
         return items.compactMap { row in
             guard let id = row["identifier"] as? String, Self.safeIdentifier(id),
                   let title = row["title"] as? String else { return nil }
-            return Title(id: id, kind: .archive, name: title, year: Self.string(row["year"]))
+            return Title(id: id, kind: .archive, name: title, year: Self.string(row["year"]),
+                         released: Title.releaseDay(Self.string(row["date"])))
         }
     }
 

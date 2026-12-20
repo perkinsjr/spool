@@ -8,8 +8,12 @@ public enum Kind { Movie, Series, Archive }
 public enum SourceType { Magnet, Torrent, Web }
 
 public sealed record Film(string Id, Kind Kind, string Name, string Year = "", string Rating = "",
-                          string[]? Genres = null, string Runtime = "", string Overview = "")
+                          string[]? Genres = null, string Runtime = "", string Overview = "", DateOnly? Released = null)
 {
+    public static DateOnly? ReleaseDay(string value) => value.Length >= 10 &&
+        DateOnly.TryParseExact(value.AsSpan(0,10),"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var day)
+            ? day : null;
+    [JsonIgnore] public string ReleaseLabel => Released?.ToString("MMM d, yyyy",CultureInfo.CurrentCulture) ?? Year;
     [JsonIgnore] public string Key => $"{Kind}:{Id}";
     [JsonIgnore] public string Poster => Kind == Kind.Archive ? $"https://archive.org/services/img/{Id}"
         : $"https://images.metahub.space/poster/small/{Id}/img";
