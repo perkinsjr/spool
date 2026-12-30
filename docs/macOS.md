@@ -49,6 +49,16 @@ Open **On My Mac**, select a show, then choose a season. **Play Season 18**, for
 
 Spool groups catalog downloads and recognizes common import names such as `Show.S18E02.mkv`, `Show.18x02.mp4`, and `Show/Season 18/E02.mp4`. It leaves your files in place. If you have multiple copies of an episode, the season plays it once. You can still choose a specific copy. Season playback uses only local files and never starts a download.
 
+## Watch on Apple TV
+
+1. Connect your Mac and Apple TV to the same Wi-Fi network. Open a saved movie or start a season in **On My Mac**.
+2. Click **AirPlay** at the top of the player. Once the video is ready, click the device icon beside **Choose Apple TV** and select your TV.
+3. Keep Spool open on your Mac. You can pause, seek, or skip to the next episode in Spool. Choose **Play on This Mac** to bring the video back. If the connection drops, Spool pauses at your place.
+
+Spool opens compatible MP4, MOV, and M4V files directly. For MKV files with H.264 or HEVC video and compatible audio, Spool makes a temporary MP4 without re-encoding the video. Allow about one extra file’s worth of free space. Spool removes the copy when you leave AirPlay. You can cancel preparation with **×**.
+
+Use the speech bubble to switch audio or subtitles. Spool converts common embedded MKV text subtitles, including SubRip and ASS, to Apple’s timed text format. Styling may change. For picture-based subtitles, separate subtitle files, or formats that AirPlay can’t play, stay in Spool’s local player and choose **Control Center → Screen Mirroring** on your Mac.
+
 ## Download a whole season
 
 1. Open a TV show, select a season and click **Download season**. Connect TorBox if prompted.
@@ -159,6 +169,15 @@ The native window check launches a separate debug app with a temporary library a
 
 ```sh
 ./Scripts/window-check.sh all
+```
+
+The AirPlay checks use synthetic clips, mute both players, and simulate the TV connection without selecting a receiver. The fixture script requires FFmpeg with x264, x265, and VP9 encoders. Spool itself needs no separate FFmpeg installation.
+
+```sh
+export SPOOL_AIRPLAY_FIXTURES="$(mktemp -d)/clips"
+./Scripts/airplay-fixtures.sh "$SPOOL_AIRPLAY_FIXTURES"
+swift test --disable-keychain --filter AirPlayTests
+./Scripts/window-check.sh airplay
 ```
 
 See [acknowledgements](../Resources/Acknowledgements.txt) for media credits and library sources. [TorBox authentication](https://api-docs.torbox.app/docs/authentication), [torrents](https://api-docs.torbox.app/docs/torrents), and [web downloads](https://api-docs.torbox.app/docs/web-downloads) describe the service integration.

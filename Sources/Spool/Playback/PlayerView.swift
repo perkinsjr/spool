@@ -16,17 +16,27 @@ struct PlayerView: View {
         _engine = State(initialValue: PlaybackEngine(settings: settings))
     }
 
-    private var controls: Bool { visible || engine.paused || dragging != nil || overControls || engine.failure != nil }
+    private var controls: Bool {
+        visible || engine.paused || dragging != nil || overControls || engine.failure != nil ||
+        engine.preparingAirPlay || engine.airPlay != nil || engine.airPlayProblem != nil
+    }
 
     var body: some View {
         ZStack {
             Color.black
             VideoSurface { output in
-                engine.checkPoint = { position, duration, ended in
+                guard model.playing?.id == movie.id else { return }
+                engine.open(movie, output: output, continuingQueue: model.playingQueue) { position, duration, ended in
                     model.remember(movie.id, position: position, duration: duration, finished: ended)
                 }
-                engine.open(movie, output: output)
-            }.clipped().allowsHitTesting(false)
+            }.id(movie.id).clipped().allowsHitTesting(false)
+            if let playback = engine.airPlay {
+                // The device picker and transport stay visible during setup.
+                // Give the local preview its own space so neither covers captions.
+                AirPlayVideo(player: playback.player)
+                    .padding(.top, 88).padding(.bottom, 112)
+                    .background(.black).allowsHitTesting(false)
+            }
             Color.clear.contentShape(Rectangle())
                 .gesture(TapGesture(count: 2).onEnded { fullScreen() }
                     .exclusively(before: TapGesture().onEnded { engine.toggle(); reveal() }))
@@ -37,6 +47,8 @@ struct PlayerView: View {
             } else if engine.ended {
                 Button { engine.toggle() } label: { Label("Replay", systemImage: "arrow.counterclockwise") }
                     .buttonStyle(ActionStyle(.primary))
+            } else if engine.isCasting {
+                AirPlayNowPlaying(movie: movie, engine: engine)
             }
             if controls {
                 PlayerControls(movie: movie, engine: engine, dragging: $dragging, overControls: $overControls,
@@ -44,8 +56,9 @@ struct PlayerView: View {
             }
         }
         .onChange(of: engine.ended) { _, ended in
-            if ended { model.advanceQueue(after: movie.id) }
+            if ended, engine.movieID == movie.id { model.advanceQueue(after: movie.id) }
         }
+        .onChange(of: movie.id) { _, _ in dragging = nil; reveal() }
         .onContinuousHover { phase in if case .active = phase { reveal() } }
         .foregroundStyle(.white)
         .onAppear {
@@ -54,7 +67,7 @@ struct PlayerView: View {
                 let key = event.charactersIgnoringModifiers?.lowercased()
                 let modifiers = event.modifierFlags
                 let handled = MainActor.assumeIsolated {
-                    guard NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil,
+                    guard !engine.choosingRoute, NSApp.keyWindow?.attachedSheet == nil, NSApp.keyWindow?.sheetParent == nil,
                           modifiers.intersection([.command, .control, .option]).isEmpty else { return false }
                     switch keyCode {
                     case 49: if !repeated { engine.toggle() }
@@ -63,7 +76,10 @@ struct PlayerView: View {
                     case 125: engine.adjustVolume(engine.volume - 5)
                     case 126: engine.adjustVolume(engine.volume + 5)
                     case 53:
-                        if NSApp.mainWindow?.styleMask.contains(.fullScreen) == true { fullScreen() }
+                        if engine.airPlayProblem != nil { engine.airPlayProblem = nil }
+                        else if engine.preparingAirPlay { engine.cancelAirPlayPreparation() }
+                        else if engine.airPlay != nil && !engine.isCasting { engine.returnToMac() }
+                        else if NSApp.mainWindow?.styleMask.contains(.fullScreen) == true { fullScreen() }
                         else { model.playing = nil }
                     default:
                         switch key {
@@ -85,7 +101,7 @@ struct PlayerView: View {
             hiding?.cancel()
             engine.close()
         }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in engine.saveProgress() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in engine.close() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { note in
             if let window = note.object as? NSWindow, window.title == "Spool" {
                 engine.close()
@@ -118,6 +134,16 @@ struct PlayerControls: View {
     var body: some View {
         VStack(spacing: 0) {
             topBar
+            if let message = engine.airPlayProblem {
+                HStack(spacing: 10) {
+                    Image(systemName: "airplayvideo")
+                    Text(message).font(.system(size: 14, weight: .medium)).fixedSize(horizontal: false, vertical: true)
+                    GlyphButton(symbol: "xmark", help: "Dismiss", size: 24) { engine.airPlayProblem = nil }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: 520)
+                .background(Color.ink.opacity(0.96), in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.rule))
+            }
             Spacer()
             if engine.loaded && engine.failure == nil { controlBar }
         }
@@ -137,6 +163,9 @@ struct PlayerControls: View {
             }
             Spacer()
             if model.playingQueue { UpNext(movieID: movie.id) }
+            if engine.loaded && engine.failure == nil && (!engine.ended || engine.airPlay != nil) {
+                AirPlayControls(engine: engine)
+            }
             GlyphButton(symbol: "folder", help: "Show in Finder", size: 36) {
                 NSWorkspace.shared.activateFileViewerSelecting([movie.path])
             }
@@ -176,7 +205,7 @@ struct PlayerControls: View {
                         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
                         .padding(.horizontal, 13).frame(height: 32).background(.white.opacity(0.13), in: Capsule())
                         .accessibilityLabel("Playback speed").help("Playback speed")
-                    trackMenu
+                    if engine.airPlay == nil || !engine.audioTracks.isEmpty || !engine.subtitleTracks.isEmpty { trackMenu }
                     GlyphButton(symbol: "arrow.up.left.and.arrow.down.right", help: "Toggle full screen (F)", size: 40) { fullScreen() }
                 }
             }
@@ -194,12 +223,14 @@ struct PlayerControls: View {
                     }
                 }
             }
-            Section("Subtitles") {
-                Button((engine.subtitleID == "no" ? "✓  " : "") + "Off") { engine.selectSubtitle("no") }
-                ForEach(engine.subtitleTracks) { track in
-                    Button((engine.subtitleID == track.id ? "✓  " : "") + track.label) { engine.selectSubtitle(track.id) }
+            if engine.airPlay == nil || !engine.subtitleTracks.isEmpty {
+                Section("Subtitles") {
+                    Button((engine.subtitleID == "no" ? "✓  " : "") + "Off") { engine.selectSubtitle("no") }
+                    ForEach(engine.subtitleTracks) { track in
+                        Button((engine.subtitleID == track.id ? "✓  " : "") + track.label) { engine.selectSubtitle(track.id) }
+                    }
+                    if engine.airPlay == nil { Button("Open subtitle file…") { engine.chooseSubtitle() } }
                 }
-                Button("Open subtitle file…") { engine.chooseSubtitle() }
             }
         } label: {
             Image(systemName: "captions.bubble").font(.system(size: 18)).frame(width: 36, height: 36)

@@ -60,6 +60,11 @@ import ScreenCaptureKit
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try rep.representation(using: .png, properties: [:])?.write(to: output)
             }
+            if mode == "airplay" {
+                try await checkAirPlay(model, window: window) { label in
+                    try await capture(label, delay: 420)
+                }
+            }
             if mode == "home" || mode == "all" {
                 try await capture("discover", delay: 3400)
                 window.setContentSize(NSSize(width: 972, height: 645))

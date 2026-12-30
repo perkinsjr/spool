@@ -91,6 +91,8 @@ Quit Spool before updating. On Mac, unzip the app and drag it to **Applications*
 
 Press <kbd>Space</kbd> to pause, <kbd>←</kbd> or <kbd>→</kbd> to jump ten seconds, <kbd>M</kbd> to mute, and <kbd>F</kbd> for full screen. Use the speech bubble to switch audio tracks or load subtitles. **Up next** lets you skip ahead or clear what’s left in the queue.
 
+**Watching on Apple TV?** On Mac, click **AirPlay** in the player and use the device picker to choose your TV. You can control playback from Spool and switch back to your Mac without losing your place. [See which videos work with AirPlay](docs/macOS.md#watch-on-apple-tv).
+
 <details>
 <summary><strong>Where do my files and progress go?</strong></summary>
 

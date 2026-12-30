@@ -1,11 +1,34 @@
 import AppKit
+import AVFoundation
 import Libmpv
 import Observation
 import UniformTypeIdentifiers
 
 struct MediaTrack: Identifiable, Equatable {
     let id: String
-    var label: String
+    let label: String
+    let language: String?
+
+    /// mpv identifies streams by ID, Apple by selection group index. Prefer the
+    /// same language even when an unsupported track was dropped during remux.
+    static func match(_ id: String, from original: [Self], to choices: [Self]) -> String? {
+        guard let index = original.firstIndex(where: { $0.id == id }) else { return nil }
+        let language = original[index].language
+        if original.count == choices.count,
+           language == nil || choices[index].language == language {
+            return choices[index].id
+        }
+        guard let language else { return nil }
+        return choices.first { $0.language == language }?.id
+    }
+
+    init(id: String, label: String, language: String? = nil) {
+        self.id = id
+        self.label = label
+        self.language = language.flatMap {
+            Locale.Language(identifier: $0).languageCode?.identifier(.alpha2)
+        }
+    }
 }
 
 /// mpv holds the native layer pointer until its renderer has fully shut down.
@@ -32,7 +55,20 @@ private final class RenderingContext: @unchecked Sendable {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var resumeTime: Double = 0
-    @ObservationIgnored var checkPoint: ((Double, Double, Bool) -> Void)?
+    @ObservationIgnored private var checkPoint: ((Double, Double, Bool) -> Void)?
+    @ObservationIgnored private var preparation: Task<Void, Never>?
+    @ObservationIgnored private var previousRoute: AirPlayPlayback?
+    @ObservationIgnored private var playWhenConnected = false
+    private(set) var movieID: UUID?
+    private(set) var airPlay: AirPlayPlayback?
+    private var preparationID: UUID?
+    var preparingAirPlay: Bool { preparationID != nil }
+    private(set) var preparationProgress: Double?
+    private(set) var isCasting = false
+    var choosingRoute = false
+    var airPlayProblem: String?
+    @ObservationIgnored private var file: URL?
+    private var silent = false
     var current: Double = 0
     var duration: Double = 0
     var paused = false
@@ -64,10 +100,28 @@ private final class RenderingContext: @unchecked Sendable {
         return switches.allSatisfy { mpv_set_option_string(mpv, $0, "no") >= 0 }
     }
 
-    func open(_ movie: LocalMovie, output: VideoOutput) {
-        guard handle == nil, failure == nil else { return }
+    func open(_ movie: LocalMovie, output: VideoOutput, continuingQueue: Bool,
+              checkPoint: @escaping (Double, Double, Bool) -> Void) {
+        guard movieID != movie.id else { return }
+        // Only an explicit queue transition can keep an Apple TV connected.
+        if movieID != nil { close(keepRoute: continuingQueue && isCasting) }
+        movieID = movie.id
+        self.checkPoint = checkPoint
+        file = movie.path
+        current = 0
+        duration = 0
+        paused = previousRoute != nil
+        ended = false
+        loaded = false
+        failure = nil
+        airPlayProblem = nil
+        info = ""
+        audioTracks = []
+        subtitleTracks = []
+        audioID = ""
+        subtitleID = "no"
         guard movie.path.isFileURL, movie.path.lastPathComponent.isVideo,
-              let mpv = mpv_create() else { failure = "Couldn’t initialize the player."; return }
+              let mpv = mpv_create() else { failure = "Couldn’t initialize the player."; close(); return }
         context = RenderingContext(mpv, output: output)
         guard Self.disableScripts(mpv) else {
             failure = "Couldn’t disable the player’s built-in scripts. Please update Spool."
@@ -78,13 +132,14 @@ private final class RenderingContext: @unchecked Sendable {
             "input-default-bindings":"no", "input-vo-keyboard":"no", "terminal":"no", "osd-level":"0", "keep-open":"yes",
             "vo":"gpu-next", "gpu-api":"vulkan", "gpu-context":"moltenvk", "hwdec":"videotoolbox",
             "sub-auto":"exact", "audio-file-auto":"no", "access-references":"no", "load-unsafe-playlists":"no",
-            "mute": muted ? "yes" : "no", "speed": "\(speed)",
+            "mute": muted ? "yes" : "no", "speed": "\(speed)", "pause": paused ? "yes" : "no",
             "volume":"\(Int(volume))", "volume-max":"100", "idle":"yes", "stop-screensaver":"yes",
         ]
         for (name, value) in options { mpv_set_option_string(mpv, name, value) }
         #if DEBUG
         if WindowCheck.directory != nil {
             WindowCheck.player = self
+            silent = true
             guard mpv_set_option_string(mpv, "mute", "yes") >= 0,
                   mpv_set_option_string(mpv, "ao", "null") >= 0 else {
                 failure = "Couldn’t disable audio output for the playback check."
@@ -106,7 +161,7 @@ private final class RenderingContext: @unchecked Sendable {
         resumeTime = movie.canResume ? movie.position : 0
         let result = command(["loadfile", movie.path.path, "replace"])
         if result < 0 { failure = "Couldn’t open this file."; close(); return }
-        setActivity(true)
+        setActivity(!paused)
         timer = Task { [weak self] in
             var lastSave = Date()
             while !Task.isCancelled {
@@ -121,12 +176,27 @@ private final class RenderingContext: @unchecked Sendable {
         }
     }
 
-    func close() {
+    func close() { close(keepRoute: false) }
+
+    private func close(keepRoute: Bool) {
         timer?.cancel()
         timer = nil
+        cancelAirPlayPreparation()
+        if let airPlay {
+            syncPosition(airPlay)
+            airPlay.player.pause()
+            if keepRoute { previousRoute = airPlay } else { airPlay.stop() }
+        }
+        airPlay = nil
+        isCasting = false
+        playWhenConnected = false
+        choosingRoute = false
         if loaded && !paused { set("pause", "yes") }
         saveProgress()
+        loaded = false
         checkPoint = nil
+        file = nil
+        movieID = nil
         setActivity(false)
         if let previous = context {
             context = nil
@@ -136,6 +206,7 @@ private final class RenderingContext: @unchecked Sendable {
     }
 
     func saveProgress() {
+        if let airPlay { syncPosition(airPlay) }
         guard loaded, duration > 0 else { return }
         checkPoint?(current, duration, ended)
     }
@@ -166,6 +237,7 @@ private final class RenderingContext: @unchecked Sendable {
                     resumeTime = 0
                 }
                 updateTracks()
+                if previousRoute != nil { beginAirPlay() }
             case MPV_EVENT_PLAYBACK_RESTART:
                 updateTracks()
                 let size = [string("width"), string("height")].compactMap { $0 }.joined(separator: " × ")
@@ -176,6 +248,7 @@ private final class RenderingContext: @unchecked Sendable {
                 if event.reply_userdata == 2 { updatePictureSize() }
             case MPV_EVENT_END_FILE:
                 if let end = event.data?.assumingMemoryBound(to: mpv_event_end_file.self).pointee, end.reason == MPV_END_FILE_REASON_ERROR {
+                    cancelAirPlayPreparation()
                     failure = "This video couldn’t be opened. The file may be incomplete or unsupported."
                     setActivity(false)
                 }
@@ -183,10 +256,20 @@ private final class RenderingContext: @unchecked Sendable {
             }
         }
         guard loaded, failure == nil else { return }
+        if let airPlay {
+            pollAirPlay(airPlay)
+            return
+        }
+        // Staying on the final frame after leaving AirPlay must not undo a
+        // watched episode. A seek or Replay explicitly clears this state.
+        if ended && paused { return }
         if let time = number("time-pos"), time.isFinite { current = max(0, time) }
         if duration <= 0, let value = number("duration"), value.isFinite { duration = value }
         let atEnd = flag("eof-reached")
-        if atEnd != ended { ended = atEnd; if atEnd { saveProgress() } }
+        if atEnd != ended {
+            ended = atEnd
+            if atEnd { cancelAirPlayPreparation(); saveProgress() }
+        }
         let isPaused = flag("pause") || ended
         if paused != isPaused {
             paused = isPaused
@@ -196,9 +279,14 @@ private final class RenderingContext: @unchecked Sendable {
     }
 
     func toggle() {
-        guard loaded else { return }
+        guard loaded, previousRoute == nil else { return }
+        playWhenConnected = false
         if ended { seek(to: 0); ended = false }
-        set("pause", paused ? "no" : "yes")
+        if let airPlay {
+            if paused { airPlay.player.play() } else { airPlay.player.pause() }
+        } else {
+            set("pause", paused ? "no" : "yes")
+        }
         paused.toggle()
         setActivity(!paused)
         if paused { saveProgress() }
@@ -207,7 +295,8 @@ private final class RenderingContext: @unchecked Sendable {
     func seek(to value: Double) {
         guard loaded, value.isFinite else { return }
         let target = max(0, min(value, max(0, duration - 0.05)))
-        command(["seek", String(target), "absolute+exact"])
+        if let airPlay { airPlay.seek(to: target) }
+        else { command(["seek", String(target), "absolute+exact"]) }
         current = target
         ended = false
     }
@@ -216,20 +305,34 @@ private final class RenderingContext: @unchecked Sendable {
         settings.volume = max(0, min(100, newValue))
         set("volume", String(volume))
         if muted && volume > 0 { toggleMute() }
+        airPlay?.apply(settings)
     }
 
-    func toggleMute() { settings.muted.toggle(); set("mute", muted ? "yes" : "no") }
+    func toggleMute() {
+        settings.muted.toggle()
+        set("mute", muted ? "yes" : "no")
+        airPlay?.apply(settings)
+    }
 
     func changeSpeed(_ value: Double) {
         guard value >= 0.25, value <= 3 else { return }
         settings.speed = value
         set("speed", String(value))
+        airPlay?.apply(settings)
     }
 
-    func selectAudio(_ id: String) { set("aid", id); audioID = id }
-    func selectSubtitle(_ id: String) { set("sid", id); subtitleID = id }
+    func selectAudio(_ id: String) {
+        if let airPlay { airPlay.audio.select(id, in: airPlay.item) }
+        else { set("aid", id) }
+        audioID = id
+    }
+    func selectSubtitle(_ id: String) {
+        if let airPlay { airPlay.subtitles.select(id, in: airPlay.item) }
+        else { set("sid", id) }
+        subtitleID = id
+    }
     func addSubtitle(_ file: URL) {
-        guard file.isFileURL, file.lastPathComponent.isSubtitle else { return }
+        guard airPlay == nil, file.isFileURL, file.lastPathComponent.isSubtitle else { return }
         command(["sub-add", file.path, "select"])
     }
     func chooseSubtitle() {
@@ -237,6 +340,160 @@ private final class RenderingContext: @unchecked Sendable {
         panel.title = "Open a subtitle file"
         panel.allowedContentTypes = MediaFiles.subtitles.compactMap { UTType(filenameExtension: $0) }
         if panel.runModal() == .OK, let url = panel.url { addSubtitle(url) }
+    }
+
+    // Keep mpv in charge until the Apple player can actually open this file.
+    // On subsequent episodes, start mpv paused to avoid a burst of local audio.
+    func beginAirPlay() {
+        guard loaded, !ended, failure == nil, let file, let movieID,
+              airPlay == nil, preparation == nil else { return }
+        airPlayProblem = nil
+        let request = UUID()
+        preparationID = request
+        preparation = Task { [weak self, silent] in
+            do {
+                let source = try await AirPlaySource.prepare(file) { [weak self] progress in
+                    Task { @MainActor in
+                        guard let self, self.preparationID == request else { return }
+                        self.preparationProgress = progress
+                    }
+                }
+                try Task.checkCancellation()
+                let playback = try await AirPlayPlayback(source: source, continuing: self?.previousRoute?.player, silent: silent)
+                try Task.checkCancellation()
+                guard let self, self.movieID == movieID, !self.ended else { return }
+                self.activate(playback)
+            } catch {
+                guard !Task.isCancelled, let self, self.movieID == movieID else { return }
+                self.cancelAirPlayPreparation()
+                self.airPlayProblem = (error as? SpoolError)?.message ?? AirPlaySource.unsupported.message
+            }
+        }
+    }
+
+    func cancelAirPlayPreparation() {
+        preparation?.cancel()
+        preparation = nil
+        preparationID = nil
+        preparationProgress = nil
+        previousRoute?.stop()
+        previousRoute = nil
+    }
+
+    private func activate(_ playback: AirPlayPlayback) {
+        let continuing = previousRoute != nil
+        set("pause", "yes")
+        duration = playback.duration
+        current = min(current, max(0, duration - 0.05))
+        // Replacing an item can also drop the route. Wait for AVFoundation
+        // to confirm the TV before automatically starting the next episode.
+        playWhenConnected = continuing
+        if continuing { paused = true }
+        if let id = MediaTrack.match(audioID, from: audioTracks, to: playback.audio.choices) {
+            playback.audio.select(id, in: playback.item)
+        }
+        if subtitleID == "no" {
+            playback.subtitles.select("no", in: playback.item)
+        } else if let id = MediaTrack.match(subtitleID, from: subtitleTracks, to: playback.subtitles.choices) {
+            playback.subtitles.select(id, in: playback.item)
+        }
+        airPlay = playback
+        playback.start(at: current, paused: paused, settings: settings)
+        playback.observe { [weak self, weak playback] external in
+            guard let playback else { return }
+            self?.routeChanged(external, for: playback)
+        } tracks: { [weak self, weak playback] in
+            guard let self, let playback, self.airPlay === playback else { return }
+            self.updateTracks()
+        }
+        // The new item now owns the existing player and route.
+        previousRoute = nil
+        preparationID = nil
+        preparationProgress = nil
+        preparation = nil
+        updateTracks()
+        setActivity(!paused)
+    }
+
+    private func syncPosition(_ playback: AirPlayPlayback) {
+        if playback.ended {
+            ended = true
+            current = duration
+            paused = true
+            setActivity(false)
+        } else if !ended, let position = playback.position {
+            current = position
+        }
+    }
+
+    func routeChanged(_ external: Bool, for playback: AirPlayPlayback) {
+        guard airPlay === playback else { return }
+        if external {
+            isCasting = true
+            if playWhenConnected {
+                playWhenConnected = false
+                paused = false
+                playback.player.play()
+                setActivity(true)
+            }
+        } else if isCasting {
+            // A disconnected TV should never surprise the viewer with local sound.
+            returnToMac(pause: true)
+        }
+    }
+
+    private func pollAirPlay(_ playback: AirPlayPlayback) {
+        if playback.failed {
+            returnToMac(pause: true)
+            airPlayProblem = AirPlaySource.unsupported.message
+            return
+        }
+        if playback.ended {
+            if !ended {
+                saveProgress()
+            }
+            return
+        }
+        guard let position = playback.position else { return }
+        current = position
+        let isPaused = playback.player.timeControlStatus == .paused
+        if paused != isPaused {
+            paused = isPaused
+            setActivity(!paused)
+            if paused { saveProgress() }
+        }
+    }
+
+    func returnToMac(pause: Bool = false) {
+        guard let playback = airPlay else { return }
+        syncPosition(playback)
+        let audio = audioTracks, subtitles = subtitleTracks
+        let selectedAudio = audioID, selectedSubtitle = subtitleID
+        playback.stop()
+        airPlay = nil
+        choosingRoute = false
+        isCasting = false
+        playWhenConnected = false
+        paused = paused || pause || ended
+        duration = number("duration").flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? duration
+        updateTracks()
+        if let id = MediaTrack.match(selectedAudio, from: audio, to: audioTracks), id != audioID {
+            selectAudio(id)
+        }
+        if !subtitles.isEmpty, selectedSubtitle == "no", subtitleID != "no" {
+            selectSubtitle("no")
+        } else if let id = MediaTrack.match(selectedSubtitle, from: subtitles, to: subtitleTracks), id != subtitleID {
+            selectSubtitle(id)
+        }
+        if ended {
+            current = duration
+            command(["seek", String(max(0, duration - 0.05)), "absolute+exact"])
+        } else {
+            seek(to: current)
+        }
+        set("pause", paused ? "yes" : "no")
+        setActivity(!paused)
+        saveProgress()
     }
 
     private func prepareVideoOutput() {
@@ -259,6 +516,13 @@ private final class RenderingContext: @unchecked Sendable {
     }
 
     private func updateTracks() {
+        if let airPlay {
+            audioTracks = airPlay.audio.choices
+            subtitleTracks = airPlay.subtitles.choices
+            audioID = airPlay.audio.selected(in: airPlay.item) ?? ""
+            subtitleID = airPlay.subtitles.selected(in: airPlay.item) ?? "no"
+            return
+        }
         let count = Int(string("track-list/count") ?? "") ?? 0
         var audio = [MediaTrack]()
         var subtitles = [MediaTrack]()
@@ -266,10 +530,11 @@ private final class RenderingContext: @unchecked Sendable {
             let base = "track-list/\(i)/"
             guard let type = string(base + "type"), type == "audio" || type == "sub",
                   let id = string(base + "id") else { continue }
-            let language = string(base + "lang").map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 }
+            let code = string(base + "lang")
+            let language = code.map { Locale.current.localizedString(forLanguageCode: $0) ?? $0 }
             let description = [language, string(base + "title"), string(base + "codec")?.uppercased()]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            let track = MediaTrack(id: id, label: description.isEmpty ? "Track \(id)" : description)
+            let track = MediaTrack(id: id, label: description.isEmpty ? "Track \(id)" : description, language: code)
             if type == "audio" { audio.append(track) } else { subtitles.append(track) }
         }
         audioTracks = audio
