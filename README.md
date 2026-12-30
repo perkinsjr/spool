@@ -48,7 +48,9 @@ Spool recognizes `Show.S18E02.mkv`, `Show.18x02.mp4`, and `Show/Season 18/E02.mp
 
 **In the mood for a classic?** Open **Movies → All titles**, choose a year and genre, then pick **Release date · Oldest**. You can also sort by newest release, title in either direction, or highest rating. Spool remembers a separate choice for Movies, TV Shows, search results, Watchlist, and your local library. **Load more** sorts the next batch together with the titles already on screen.
 
-**Finished watching?** Open a video’s **… → Remove from library** menu. **Remove Only** keeps the file. **Move to Trash** on Mac or **Move to Recycle Bin** on Windows removes the video from your device as well. Both choices clear its playback progress and queue entry. Other episodes, separate subtitles, and TorBox downloads stay put.
+**Finished a season?** In **On My Mac** or **On This PC**, open the show, pick a season, and click **Remove**. Choose **Remove Season 18** for just that season or **Remove entire show** for every saved season, including Specials. To remove one video, use its **… → Remove from library** menu.
+
+Check the video count, including any extra copies. **Remove Only** keeps your files. **Move to Trash** on Mac or **Move to Recycle Bin** on Windows also removes the verified video files. Spool clears progress and queue entries for the videos you remove. Separate subtitles, your Watchlist, and TorBox downloads stay put.
 
 ## Get something to watch
 

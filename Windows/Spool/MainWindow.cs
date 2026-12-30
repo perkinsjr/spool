@@ -228,8 +228,6 @@ internal sealed partial class MainWindow : Window
     {
         progressViews.Clear();
         UpdateCatalogStatus();
-        backButton.IsVisible = history.Count > 0;
-        backButton.Margin = new Thickness(0,0,backButton.IsVisible ? 10 : 0,0);
         Sidebar();
         main.Child = route.Page switch
         {
@@ -240,9 +238,11 @@ internal sealed partial class MainWindow : Window
             Page.Watchlist => WatchlistView(),
             Page.Settings => SettingsView(),
             Page.Downloads => DownloadsView(),
-            Page.Library => LibraryView(),
+            Page.Library => LibraryView(ref offset),
             _ => DiscoverView()
         };
+        backButton.IsVisible = history.Count > 0;
+        backButton.Margin = new Thickness(0,0,backButton.IsVisible ? 10 : 0,0);
         main.Padding = new Thickness(Gutter,Immersive ? 0 : ToolbarHeight + 4,Gutter,44);
         scroll.Offset = new Vector(0,offset);
         ShadeToolbar();
@@ -255,6 +255,12 @@ internal sealed partial class MainWindow : Window
     }
     private void Navigate(Route next)
     {
+        // Cancelled requests don't redraw this page. Never reuse their loading
+        // state when a quick edit or Back returns to the same query.
+        if (route.Page == Page.Search)
+            foreach (var key in searches.Where(pair => pair.Value.Loading || pair.Value.Error != null)
+                                        .Select(pair => pair.Key).ToArray())
+                searches.Remove(key);
         loading.Cancel();
         loading.Dispose();
         loading = new();

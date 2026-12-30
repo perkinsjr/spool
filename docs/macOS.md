@@ -29,13 +29,19 @@ To try the app without signing in, search for **Big Buck Bunny**, open the 2008 
 
 Spool checks the catalog on launch, when you restore the window and every four hours. Click the refresh arrow next to **Updated** to check again. Hover to see the time of the last successful check. If a refresh fails, Spool keeps the previous results and retries automatically. The time reflects the last successful fetch from Cinemeta, which may cache listings. A listing doesn’t guarantee a download is available.
 
+With **Relevance** selected, search puts exact title matches first. If you search for a show, the **TV Shows** section can appear above movies that only share a word in the title. Each source loads independently. Spool retries a stalled search once. If a source still fails, click **Retry** in that section to keep your other results on screen.
+
 ## Sort and remove videos
 
 Use the sort menu beside the year picker in **Movies** or **TV Shows**. Choose newest or oldest release, **Title A–Z**, **Title Z–A**, or **Highest rated**. **Popular** restores the catalog order. Each choice applies to all loaded titles, including any you add with **Load more**.
 
 Search results, **Watchlist**, and **On My Mac** each remember their own order. Spool uses the premiere date for shows, falls back to the year when needed, and puts unknown dates last. Local sorting keeps episodes in season order.
 
-To remove one movie or episode, open its **… → Remove from library** menu and check the file path. Choose **Remove Only** to keep the file on your Mac or **Move to Trash** to remove the file too. Both choices clear that video’s playback progress and queue entry. Separate subtitle files and TorBox downloads stay in place. If Spool can’t verify the video, only library removal is available.
+In **On My Mac**, open a show and select a season. Use **Remove → Remove Season 2** to remove the selected season, or **Remove → Remove entire show** to include every season and Specials. You can also right-click the show in the library. To remove one movie or episode, use **… → Remove from library**.
+
+Check the title and video count before confirming. The count includes every copy, even if you filtered the library. **Remove Only** keeps your files. **Move to Trash** also removes the video files Spool can verify. If some files are unavailable, the confirmation tells you how many can be moved.
+
+Both choices clear progress and queue entries for the removed videos. If a file move fails, Spool stops and keeps the unfinished entries. Separate subtitles, your Watchlist, and TorBox downloads stay in place.
 
 ## Play a season on this Mac
 

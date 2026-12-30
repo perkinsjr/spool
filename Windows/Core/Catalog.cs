@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Spool;
 
-public sealed class Catalog(Network network)
+public sealed class Catalog(Network network, TimeSpan? searchTimeout = null)
 {
     private const string Base = "https://v3-cinemeta.strem.io";
     private static string Category(Kind kind) => kind == Kind.Series ? "series" : "movie";
@@ -15,9 +15,32 @@ public sealed class Catalog(Network network)
 
     public async Task<CatalogPage> GetPage(CatalogFeed feed, int skip, CancellationToken ct)
     {
+        var query = feed.Query.Trim();
+        if (query.Length == 0) return await FetchPage(feed,skip,ct).ConfigureAwait(false);
+        if (!Source.IsSearch(query)) throw new UserError("Use Add link for a download address or torrent.");
+
+        // Limit only title lookups. Each source can recover independently, and
+        // navigating away cancels both the in-flight request and any retry.
+        async Task<CatalogPage> Attempt()
+        {
+            ct.ThrowIfCancellationRequested();
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            request.CancelAfter(searchTimeout ?? TimeSpan.FromSeconds(6));
+            return await FetchPage(feed,skip,request.Token).WaitAsync(request.Token).ConfigureAwait(false);
+        }
+
+        try { return await Attempt().ConfigureAwait(false); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is OperationCanceledException or HttpRequestException)
+        {
+            await Task.Delay(250,ct).ConfigureAwait(false);
+            return await Attempt().ConfigureAwait(false);
+        }
+    }
+
+    private async Task<CatalogPage> FetchPage(CatalogFeed feed, int skip, CancellationToken ct)
+    {
         var kind = feed.Kind;
         var query = feed.Query.Trim();
-        if (query.Length > 0 && !Source.IsSearch(query)) throw new UserError("Use Add link for a download address or torrent.");
         if (kind == Kind.Archive)
         {
             var archive = await ArchiveSearch(query,skip,ct).ConfigureAwait(false);

@@ -307,9 +307,10 @@ internal sealed partial class MainWindow
         if (searchTab == 0)
             stack.Children.Add(ShelfHeading(label,list.Page.Films.Length > CountAcross ? () => { searchTab=index; Draw(); } : null));
         if (list.Page.Films.Length > 0)
-            stack.Children.Add(Posters(order.Titles(list.Page.Films).Take(searchTab == 0 ? CountAcross : int.MaxValue),order));
+            stack.Children.Add(Posters(list.SearchResults(order).Take(searchTab == 0 ? CountAcross : int.MaxValue),order));
         if (list.Loading) stack.Children.Add(Busy().Centered().MarginOf(0,35,0,15));
         else if (list.Error != null) stack.Children.Add(ErrorRow(list.Error,() => _ = LoadListing(list,list.RetryMore)));
+        else if (list.Page.Films.Length == 0) stack.Children.Add(Txt("No matches",14,Soft));
         else if (searchTab != 0 && list.Page.HasMore)
             stack.Children.Add(Btn("Load more",() => _ = LoadListing(list,true)).Centered());
         return stack;
@@ -360,12 +361,17 @@ internal sealed partial class MainWindow
                 results.Children.Add(local);
             }
         }
-        for (int i=1;i<=3;i++)
+        var lists = Enum.GetValues<Kind>()
+            .Where(kind => searchTab == 0 || searchTab == (int)kind + 1)
+            .Select(kind => SearchListing(new CatalogFeed(kind,route.Query))).ToArray();
+        if (results.Children.Count > 0 || lists.Any(list => list.Page.Films.Length > 0 || list.Loading || list.Error != null))
         {
-            if (searchTab != 0 && searchTab != i) continue;
-            var list=SearchListing(new CatalogFeed((Kind)(i-1),route.Query));
-            if (list.Page.Films.Length > 0 || list.Loading || list.Error != null)
+            var relevance = State.OrderFor(SortSection.Search) == MediaSort.Relevance;
+            foreach (var list in lists.OrderByDescending(list => relevance && list.HasExactMatch))
+            {
+                int i = (int)list.Feed.Kind + 1;
                 results.Children.Add(SearchResults(list,labels[i],i));
+            }
         }
         stack.Children.Add(results.Children.Count > 0 ? results :
             Empty("search","No titles found","Try a different title, another category or a direct link.",Btn("Add link",() => AddLink(),"plus")));

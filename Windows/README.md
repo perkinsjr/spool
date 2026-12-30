@@ -38,13 +38,19 @@ To try a public download without TorBox, search for **Big Buck Bunny**, choose t
 
 Spool checks the catalog on launch, when you restore the window and every four hours. Click the refresh arrow next to **Updated** to check again. Hover to see the time of the last successful check. If a refresh fails, Spool keeps the previous results and retries automatically. The time reflects the last successful fetch from Cinemeta, which may cache listings. A listing doesn’t guarantee a download is available.
 
+With **Relevance** selected, search puts exact title matches first. If you search for a show, the **TV Shows** section can appear above movies that only share a word in the title. Each source loads independently. Spool retries a stalled search once. If a source still fails, click **Retry** in that section to keep your other results on screen.
+
 ## Sort and remove videos
 
 Use the sort menu beside the year picker in **Movies** or **TV Shows**. Choose newest or oldest release, **Title A–Z**, **Title Z–A**, or **Highest rated**. **Popular** restores the catalog order. Each choice applies to all loaded titles, including any you add with **Load more**.
 
 Search results, **Watchlist**, and **On This PC** each remember their own order. Spool uses the premiere date for shows, falls back to the year when needed, and puts unknown dates last. Local sorting keeps episodes in season order.
 
-To remove one movie or episode, open **Video options → Remove from library** and check the file path. **Remove only** keeps the video on your PC. **Move to Recycle Bin** removes the file too. If Windows asks about permanently deleting a file it can’t recycle, you can cancel. Either removal clears that video’s progress and queue entry. Separate subtitle files and TorBox downloads stay in place.
+In **On This PC**, open a show and select a season. Use **Remove → Remove Season 2** to remove the selected season, or **Remove → Remove entire show** to include every season and Specials. You can also right-click the show in the library. To remove one movie or episode, use **Video options → Remove from library**.
+
+Check the title and video count before confirming. The count includes every copy, even if you filtered the library. **Remove only** keeps your files. **Move to Recycle Bin** also removes the video files Spool can verify. If some files are unavailable, the confirmation tells you how many can be moved. Windows may ask before permanently deleting a file it can’t recycle. You can cancel that prompt.
+
+Both choices clear progress and queue entries for the removed videos. If a file move fails, Spool stops and keeps the unfinished entries. Separate subtitles, your Watchlist, and TorBox downloads stay in place.
 
 ## Delete from TorBox
 
@@ -149,7 +155,7 @@ On Windows, the `security` smoke check uses a disposable DPAPI credential, a sim
 dotnet run --project Smoke -c Release -r win-x64 -- ..\security-results . security
 ```
 
-The `discovery` smoke check uses simulated releases to check Spotlight, episode selection, year and genre filters, and recovery from a failed refresh. The `library` smoke check uses a simulated catalog and temporary files. It checks sorting across pages, separate sort preferences, cancellation, and keeping the file when removing a video.
+The `search` smoke check switches between queries while requests are in flight, then verifies exact matches and retrying one source. The `discovery` smoke check uses simulated releases to check Spotlight, episode selection, year and genre filters, and recovery from a failed refresh. The `library` smoke check uses a simulated catalog and temporary files. It checks sorting across pages, separate sort preferences, cancellation, season and show removal, playback queue updates, and keeping the files on disk.
 
 The separate `Smoke` project checks the actual windows with a temporary library, audio explicitly disabled and no saved user account. Its `cloud` mode uses a simulated TorBox service. The `series` check selects a TV episode and saves a public W3C trailer without playing it. `all` exercises public browsing, muted video playback and automatic episode changes. Use the [W3C trailer](https://media.w3.org/2010/05/bunny/trailer.mp4) and the [IETF Matroska fixture](https://github.com/ietf-wg-cellar/matroska-test-files/blob/master/test_files/test5.mkv) as `trailer.mp4` and `test5.mkv` in a samples folder.
 

@@ -65,25 +65,58 @@ public sealed partial class Session
         if (Library.Watchlist.RemoveAll(f => f.Key == film.Key) == 0) Library.Watchlist.Insert(0,film);
         Save();
     }
-    public bool RemoveMovie(LibraryRemoval target, Action<string>? recycle = null)
+    public bool RemoveFromLibrary(LibraryRemoval target, Action<string>? recycle = null)
     {
-        if (Lock.Locked || !Library.Movies.Contains(target.Movie)) return false;
+        if (Lock.Locked || closing) return false;
+        var ids = target.Movies.Select(m => m.Id).ToHashSet();
+        var current = Library.Movies.Where(m => ids.Contains(m.Id)).ToArray();
+        if (ids.Count == 0 || ids.Count != target.Movies.Count || current.Length != ids.Count ||
+            !current.ToHashSet().SetEquals(target.Movies))
+        {
+            Notification?.Invoke("The library changed. Review the selection and try again.");
+            return false;
+        }
+
+        string? problem = null;
         if (recycle != null)
         {
-            if (!Save(false)) return false;
-            target.Recycle(recycle);
+            if (!target.CanRecycle || !Save(false)) return false;
+            foreach (var file in target.Files) file.Verify();
+            var moved = new HashSet<Guid>();
+            try
+            {
+                foreach (var file in target.Files)
+                {
+                    file.Recycle(recycle);
+                    moved.Add(file.Movie.Id);
+                }
+            }
+            catch (Exception ex) when (moved.Count > 0)
+            {
+                // A system cancellation or failure must stop the batch. Only
+                // forget files that have already left their original paths.
+                ids = moved;
+                var cause = ex is OperationCanceledException ? "Cancelled." : "Couldn’t move a file to the Recycle Bin.";
+                problem = $"{cause} Removed {moved.Count} of {target.Movies.Count} videos. The rest are still in your library.";
+            }
         }
-        var index = Library.Movies.IndexOf(target.Movie);
-        var queued = Library.PlayQueue.IndexOf(target.Movie.Id);
-        Library.Remove(target.Movie);
-        if (Save()) return true;
-        if (recycle == null)
+
+        var movies = Library.Movies.ToArray();
+        var queue = Library.PlayQueue.ToArray();
+        Library.Movies.RemoveAll(m => ids.Contains(m.Id));
+        Library.PlayQueue.RemoveAll(ids.Contains);
+        var saved = Save(false);
+        if (!saved && recycle == null)
         {
-            Library.Movies.Insert(index,target.Movie);
-            if (queued >= 0) Library.PlayQueue.Insert(queued,target.Movie.Id);
+            Library.Movies.Clear();
+            Library.Movies.AddRange(movies);
+            Library.PlayQueue.Clear();
+            Library.PlayQueue.AddRange(queue);
         }
-        else Notification?.Invoke("Windows removed the video, but Spool couldn’t save your library. Check disk space and permissions.");
-        return false;
+        else if (!saved) Notification?.Invoke("Windows removed files, but Spool couldn’t save your library. Check disk space and permissions.");
+        else if (problem != null) Notification?.Invoke(problem);
+        Changed?.Invoke();
+        return saved && problem == null;
     }
     public async Task Start()
     {

@@ -5,7 +5,7 @@ struct LibraryView: View {
     @Environment(AppModel.self) private var model
     @State private var filter = LocalLibrary.Filter.all
     @State private var selectedSeason: Int?
-    @State private var removing: (movie: LocalMovie, file: LocalVideoFile?)?
+    @State private var removing: LibraryRemoval?
     private let columns = [GridItem(.adaptive(minimum: 260, maximum: 400), spacing: 18, alignment: .top)]
 
     var body: some View {
@@ -24,18 +24,15 @@ struct LibraryView: View {
         .onChange(of: show?.id) { _, id in
             if id == nil { model.libraryShowID = nil }
         }
-        .alert("Remove from library?", isPresented: Binding(get: { removing != nil },
+        .alert(removing?.question ?? "", isPresented: Binding(get: { removing != nil },
             set: { if !$0 { removing = nil } }), presenting: removing) { target in
-            Button("Remove Only") { model.removeMovie(target.movie) }
-            if let file = target.file {
-                Button("Move to Trash", role: .destructive) { model.removeMovie(target.movie, trash: file) }
+            Button("Remove Only", role: .destructive) { model.removeFromLibrary(target) }
+            if target.canTrash {
+                Button("Move to Trash", role: .destructive) { model.removeFromLibrary(target, trash: true) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { target in
-            let choice = target.file == nil
-                ? "Spool can’t verify this file, so you can only remove its library entry."
-                : "Choose “Remove Only” to keep the file on your Mac."
-            Text("\(target.movie.path.path)\n\n\(choice) Removing this video clears its progress and takes it out of your queue. TorBox is unaffected.")
+            Text("\(target.detail)\n\n\(target.explanation)")
         }
     }
 
@@ -73,9 +70,9 @@ struct LibraryView: View {
                     ForEach(entries) { entry in
                         switch entry {
                         case .video(let movie):
-                            MovieTile(movie: movie, detail: sort.detail(entry.title)) { removing = (movie, LocalVideoFile(movie)) }
+                            MovieTile(movie: movie, detail: sort.detail(entry.title)) { removing = LibraryRemoval(movie) }
                         case .show(let show):
-                            ShowTile(show: show, detail: sort.detail(entry.title)) {
+                            ShowTile(show: show, detail: sort.detail(entry.title), remove: { removing = $0 }) {
                                 selectedSeason = show.preferredSeason(for: filter)
                                 model.libraryShowID = show.id
                             }
@@ -119,8 +116,14 @@ struct LibraryView: View {
                     if let title = show.title {
                         Button("Show details") { model.open(title) }.buttonStyle(ActionStyle(.plain, compact: true))
                     }
+                    ValueMenu(value: "Remove", symbol: "trash") {
+                        Button("Remove \(season.name)…") { removing = LibraryRemoval(show: show, season: season) }
+                        Divider()
+                        Button("Remove entire show…") { removing = LibraryRemoval(show: show) }
+                    }.help("Remove a season or the entire show from your library")
                 }.padding(.top, 8)
             }
+            .onChange(of: season.number, initial: true) { _, number in selectedSeason = number }
             .padding(.top, SpoolLayout.toolbarHeight + 16).padding(.bottom, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background {
@@ -131,7 +134,7 @@ struct LibraryView: View {
             LazyVStack(spacing: 0) {
                 ForEach(season.episodes) { item in
                     EpisodeRow(item: item, playFromHere: { model.playSeason(season, from: item) }) {
-                        removing = (item.movie, LocalVideoFile(item.movie))
+                        removing = LibraryRemoval(item.movie)
                     }
                     if item.id != season.episodes.last?.id { Divider().padding(.leading, 108) }
                 }
@@ -169,14 +172,14 @@ private struct ShowTile: View {
     @State private var hovered = false
     let show: LocalShow
     let detail: String?
+    let remove: (LibraryRemoval) -> Void
     let open: () -> Void
 
     var body: some View {
         let count = show.count
         let resume = show.seasons.flatMap(\.episodes).filter(\.movie.canResume)
             .max { ($0.movie.lastPlayed ?? .distantPast) < ($1.movie.lastPlayed ?? .distantPast) }
-        let seasons = show.seasons.count == 1 ? (show.seasons.first?.name ?? "") : "\(show.seasons.count) seasons"
-        let subtitle = [detail, seasons, "\(count) episode\(count == 1 ? "" : "s")"].compactMap { $0 }.joined(separator: "  ·  ")
+        let subtitle = [detail, show.seasonSummary, "\(count) episode\(count == 1 ? "" : "s")"].compactMap { $0 }.joined(separator: "  ·  ")
         Button(action: open) {
             VStack(alignment: .leading, spacing: 10) {
                 Rectangle().fill(Color.plate)
@@ -219,8 +222,12 @@ private struct ShowTile: View {
                     Menu(season.name) {
                         Button(season.playLabel) { model.playSeason(season) }
                         Button("Queue season") { model.queueSeason(season) }
+                        Divider()
+                        Button("Remove \(season.name)…") { remove(LibraryRemoval(show: show, season: season)) }
                     }
                 }
+                Divider()
+                Button("Remove entire show…") { remove(LibraryRemoval(show: show)) }
             }
     }
 

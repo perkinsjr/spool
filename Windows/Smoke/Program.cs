@@ -25,7 +25,7 @@ internal static class Smoke
     [STAThread]
     public static int Main(string[] args)
     {
-        if (args.Length < 2) { Console.WriteLine("Usage: Spool.Smoke outputFolder samplesFolder [ui|play|cloud|series|security|cleanup|library|discovery|all]"); return 2; }
+        if (args.Length < 2) { Console.WriteLine("Usage: Spool.Smoke outputFolder samplesFolder [ui|play|cloud|series|security|cleanup|library|discovery|search|all]"); return 2; }
         root = Path.GetFullPath(args[0]); samples=Path.GetFullPath(args[1]);
         mode = args.Length > 2 ? args[2] : "all";
         foreground=args.Contains("--foreground");
@@ -44,7 +44,14 @@ internal static class Smoke
         }
         App.WindowFactory = () =>
         {
-            var network=new Network(mode == "library" ? new Listings() : mode == "discovery" ? discovery : mode is "cloud" or "security" or "cleanup" ? fixture : null);
+            var network=new Network(mode switch
+            {
+                "library" => new Listings(),
+                "discovery" => discovery,
+                "search" => searchFixture,
+                "cloud" or "security" or "cleanup" => fixture,
+                _ => null
+            });
             window = new MainWindow(network,temp,[],silent:true,verify:verify) { ShowActivated=false, ShowInTaskbar=false };
             if (!foreground)
             {
@@ -144,6 +151,7 @@ internal static class Smoke
             if (mode == "cleanup") await Cleanup();
             if (mode == "library") await LibraryControls();
             if (mode == "discovery") await DiscoveryControls();
+            if (mode == "search") await SearchControls();
             if (mode == "security") await Security();
             if (mode == "series") await SeriesAndDirect();
             if (mode is "all" or "play")
@@ -165,6 +173,58 @@ internal static class Smoke
         }
         finally { window.Close(); }
     }
+    private static readonly SearchFixture searchFixture = new();
+    private sealed class SearchFixture : HttpMessageHandler
+    {
+        public int Movies, Shows, Archive;
+        public readonly TaskCompletionSource OldRequests = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            bool archive = uri.AbsolutePath == "/advancedsearch.php";
+            if (!archive && !uri.AbsolutePath.Contains("search=")) return MockTorBox.Json(new { metas = Array.Empty<object>() });
+            if (!Uri.UnescapeDataString(uri.AbsoluteUri).Contains("Delicious in Dungeon"))
+                return MockTorBox.Json(new { metas = new[] { new { id="tt4",name="Second query" } } });
+            if (uri.AbsolutePath.Contains("/movie/"))
+            {
+                Movies++;
+                return MockTorBox.Json(new { metas = new[] { new { id="tt1",name="A Week in the Dungeon" } } });
+            }
+            int attempt = archive ? ++Archive : ++Shows;
+            if (attempt == 1)
+            {
+                // The user can return to the search before cancelled requests finish unwinding.
+                await OldRequests.Task;
+                ct.ThrowIfCancellationRequested();
+            }
+            if (archive && attempt == 2) return MockTorBox.Json(new { },503);
+            if (archive) return MockTorBox.Json(new { response = new { docs = new[] { new { identifier="review",title="Archive review" } } } });
+            return MockTorBox.Json(new { metas = new[] { new { id="tt21621494",name="Delicious in Dungeon" } } });
+        }
+    }
+    private static async Task SearchControls()
+    {
+        await Wait(() => Find<TextBox>("Search movies and TV shows") != null,"search field");
+        var search = Find<TextBox>("Search movies and TV shows")!;
+        const string title = "Delicious in Dungeon", movie = "A Week in the Dungeon";
+        try
+        {
+            search.Text = title;
+            await Wait(() => Find<Button>(movie) != null && searchFixture is { Shows:1, Archive:1 },"movies appear while other providers wait");
+            search.Text = "Second query";
+            await Wait(() => Find<Button>("Second query") != null,"another search can finish first");
+            search.Text = title;
+            await Wait(() => Find<Button>(title) != null && Find<Button>("Retry") != null,"returning restarts interrupted sources",4);
+            await Click("Retry");
+            await Wait(() => Find<Button>("Archive review") != null,"retry a single source");
+            if (searchFixture is not { Movies:1, Shows:2, Archive:3 }) throw new Exception("Repeated successful search requests");
+            if (Find<Button>(title)!.TranslatePoint(default,window)!.Value.Y >= Find<Button>(movie)!.TranslatePoint(default,window)!.Value.Y)
+                throw new Exception("The exact TV match should precede loose movie matches");
+            await Capture("search-recovered");
+        }
+        finally { searchFixture.OldRequests.TrySetResult(); }
+    }
+
     private static readonly DiscoveryFixture discovery = new();
     private sealed class DiscoveryFixture : HttpMessageHandler
     {
@@ -332,6 +392,52 @@ internal static class Smoke
         await Wait(() => library.PlayQueue.Count == 0,"clear the season queue");
         Find<TextBox>("Search movies and TV shows")!.Text="Lunch break";
         await Wait(() => Has("Lunch break") && Has("S01E02") && !Has("First day") && Player == null,"search episode titles without playing");
+
+        async Task ChooseRemoval(string label)
+        {
+            var menu=Find<Button>("Remove")!.ContextMenu!;
+            await Click("Remove");
+            await Wait(() => menu.IsOpen,"open the season removal menu");
+            var item=menu.Items.OfType<MenuItem>().Single(i => i.Header as string == label);
+            item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            menu.Close();
+            await Wait(() => Find<Button>("Remove only") != null && Find<Button>("Move to Recycle Bin") != null,"confirm " + label);
+        }
+        foreach (var number in new[] {2,0})
+        {
+            var path=Path.Combine(temp,$"season-{number}.mkv");
+            File.WriteAllText(path,"fixture");
+            library.Import(path,new Selection(series,new Episode(number,1,number == 0 ? "Special episode" : "Second season")));
+        }
+        var paths=library.Movies.Select(m => m.Path).ToArray();
+        session.Save();
+        await Click("On This PC");
+        Find<TextBox>("Find a video")!.Text="";
+        await Click("Browse " + series.Name);
+        Find<ComboBox>("Season")!.SelectedIndex=1;
+        await Wait(() => Has("Second season"),"select the second season");
+        await Click("Queue season");
+        await Capture("season-actions");
+        await ChooseRemoval("Remove Season 2…");
+        await Wait(() => Has(series.Name) && Has("1 video"),"confirm selected season only");
+        await Capture("season-remove");
+        await Click("Cancel");
+        await Wait(() => library.Movies.Count == 5 && library.PlayQueue.Count == 1 && Has("Second season"),"cancel season removal");
+        await ChooseRemoval("Remove Season 2…");
+        await Click("Remove only");
+        await Wait(() => Has("Lunch break") && library.PlayQueue.Count == 0 && library.Movies.Count == 4 &&
+            Find<ComboBox>("Season")?.ItemCount == 2,"fall back to another season and clear removed entries from queue");
+        await Click("Queue season");
+        window.Width=880; window.Height=550;
+        await Capture("season-compact");
+        await ChooseRemoval("Remove entire show…");
+        await Wait(() => Has("Season 1 + Specials") && Has("3 videos"),"include specials in show confirmation");
+        await Capture("show-remove");
+        await Click("Remove only");
+        await Wait(() => Has("First (2017)") && Find<Button>("Browse " + series.Name) == null && library.PlayQueue.Count == 0 &&
+            library.Movies.Count == 1 && paths.All(File.Exists) && Player == null && Find<Button>("Back  (Alt+Left)") == null,
+            "return to library without stale navigation and keep all files");
+        await Capture("show-removed");
     }
 
     private static async Task SeriesAndDirect()

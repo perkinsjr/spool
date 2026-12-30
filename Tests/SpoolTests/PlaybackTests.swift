@@ -63,7 +63,7 @@ import Testing
             #expect(reopened.playing?.position == 127)
             #expect(reopened.playingQueue)
             reopened.back()
-            reopened.removeMovie(first[1])
+            reopened.removeFromLibrary(LibraryRemoval(first[1]))
             #expect(reopened.queuedMovies.map(\.id) == [first[0].id, first[2].id, all[3].id])
             #expect(FileManager.default.fileExists(atPath: first[1].path.path))
             reopened.clearQueue()

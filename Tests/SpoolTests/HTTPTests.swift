@@ -17,7 +17,8 @@ private struct Reply: Sendable {
 
 /// Only used in the serialized suite below. No request in these tests reaches the network.
 private final class MockProtocol: URLProtocol, @unchecked Sendable {
-    typealias Handler = @Sendable (URLRequest, String) throws -> Reply
+    /// A nil reply leaves the connection open until the client cancels it.
+    typealias Handler = @Sendable (URLRequest, String) throws -> Reply?
     nonisolated(unsafe) static var handle: Handler?
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -35,7 +36,7 @@ private final class MockProtocol: URLProtocol, @unchecked Sendable {
                 }
             }
             let handler = try #require(Self.handle)
-            let reply = try handler(request, String(decoding: data, as: UTF8.self))
+            guard let reply = try handler(request, String(decoding: data, as: UTF8.self)) else { return }
             let response = HTTPURLResponse(url: request.url!, statusCode: reply.code, httpVersion: "HTTP/1.1", headerFields: reply.headers)!
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
             client?.urlProtocol(self, didLoad: reply.data)
@@ -439,7 +440,7 @@ private func tempFolder() throws -> URL {
     }
 }
 
-private final class SeasonCalls: @unchecked Sendable {
+private final class RecordedCalls: @unchecked Sendable {
     private let lock = NSLock()
     private var requests = [String]()
     func add(_ request: String) { lock.withLock { requests.append(request) } }
@@ -464,7 +465,7 @@ extension HTTPTests {
             episodes[0], Episode(season: 0, number: 1, name: "Special"), Episode(season: 1, number: 1, name: "Other")
         ]), number: 2)
         #expect(season.episodes == episodes)
-        let calls = SeasonCalls()
+        let calls = RecordedCalls()
         let other = String(repeating: "c", count: 40)
         let low = String(repeating: "d", count: 40)
         let cold = String(repeating: "e", count: 40)
@@ -575,7 +576,7 @@ extension HTTPTests {
         let folder = try tempFolder()
         let model = AppModel(service: api(), credentials: MemoryKey(), store: LibraryStore(directory: folder))
         defer { model.disconnect(); try? FileManager.default.removeItem(at: folder) }
-        let calls = SeasonCalls()
+        let calls = RecordedCalls()
         let alternate = String(repeating: "a", count: 40)
         let cold = String(repeating: "c", count: 40)
         let unrelated = String(repeating: "d", count: 40)
@@ -701,5 +702,63 @@ extension HTTPTests {
         await list.load(catalog, now: launch.addingTimeInterval(60))
         #expect(list.problem != nil && list.lastSuccess == launch)
         #expect(list.page.titles.map(\.name) == ["A","B"] && list.page.count == 6)
+    }
+}
+
+extension HTTPTests {
+    @Test func titleSearchRecoversOnlyTheStalledSource() async throws {
+        let catalog = Catalog(session: URLSession(configuration: MockProtocol.config()))
+        let calls = RecordedCalls()
+        let query = "Delicious in Dungeon"
+        MockProtocol.handle = { request, _ in
+            let url = try #require(request.url)
+            #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+            if url.host == "archive.org" {
+                calls.add("archive")
+                #expect(url.query?.removingPercentEncoding?.contains(#"title:("Delicious in Dungeon")"#) == true)
+                return Reply(#"{"response":{"docs":[{"identifier":"review","title":"Show review"}]}}"#)
+            }
+            #expect(url.host == "v3-cinemeta.strem.io")
+            #expect(url.absoluteString.hasSuffix("/top/search=Delicious%20in%20Dungeon.json"))
+            if url.path.contains("/movie/") {
+                calls.add("movie")
+                return Reply(#"{"metas":[{"id":"tt1","name":"A Week in the Dungeon"}]}"#)
+            }
+            calls.add("series")
+            if calls.all.filter({ $0 == "series" }).count == 1 { return nil }
+            return Reply(#"{"metas":[{"id":"tt2","name":"Dungeon"},{"id":"tt21621494","name":"Delicious in Dungeon"},{"id":"tt3","name":"Dungeon II"}]}"#)
+        }
+        async let movies = catalog.search(.movie, query: query)
+        async let shows = catalog.search(.series, query: query, timeout: .milliseconds(100))
+        async let archive = catalog.search(.archive, query: query)
+        let (films, series, items) = try await (movies, shows, archive)
+        #expect(calls.all.sorted() == ["archive", "movie", "series", "series"])
+        #expect(!films.hasExactMatch && series.hasExactMatch && !items.hasExactMatch)
+        #expect(series.relevant.map(\.id) == ["tt21621494", "tt2", "tt3"])
+        #expect(series.titles.map(\.id) == ["tt2", "tt21621494", "tt3"])
+        #expect(items.titles.first?.id == "review")
+    }
+
+    @Test func titleSearchStopsAfterOneRetryAndSkipsCancelledQueries() async throws {
+        let catalog = Catalog(session: URLSession(configuration: MockProtocol.config()))
+        let calls = RecordedCalls()
+        MockProtocol.handle = { request, _ in
+            calls.add(request.url!.host!)
+            return nil
+        }
+        do {
+            _ = try await catalog.search(.archive, query: "Never replies", timeout: .milliseconds(100))
+            Issue.record("Expected a timeout")
+        } catch let error as URLError {
+            #expect(error.code == .timedOut)
+        }
+        #expect(calls.all == ["archive.org", "archive.org"])
+        let pending = Task { try await catalog.search(.series, query: "Old title") }
+        for _ in 0..<100 where calls.all.count == 2 { try await Task.sleep(for: .milliseconds(10)) }
+        pending.cancel()
+        if case .success = await pending.result { Issue.record("Cancelled query published results") }
+        #expect(calls.all == ["archive.org", "archive.org", "v3-cinemeta.strem.io"])
+        await #expect(throws: SpoolError.self) { try await catalog.search(.movie, query: "https://example.org/?token=private") }
+        #expect(calls.all.count == 3)
     }
 }

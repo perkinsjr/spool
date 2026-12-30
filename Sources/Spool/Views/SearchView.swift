@@ -126,13 +126,8 @@ struct SearchView: View {
     @Environment(AppModel.self) private var model
     var columns: Int
     @State private var filter: MediaKind?
-    @State private var results: [MediaKind: [Title]] = [:]
-    @State private var failures: [MediaKind: String] = [:]
-    @State private var loading = Set<MediaKind>()
-    @State private var retry = 0
     private var term: String { model.query.trimmed }
     private var source: SourceInput? { try? SourceInput.parse(term) }
-    private var visible: [MediaKind] { filter.map { [$0] } ?? MediaKind.allCases }
     private var local: [LocalMovie] {
         let matches = model.state.movies.filter { $0.matches(term) }
         let order = model.sortOrder(for: .search)
@@ -148,7 +143,7 @@ struct SearchView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 20) {
                 if let source {
                     EmptyPanel(icon: "link", title: "Add this \(source.typeName.lowercased())",
                                description: "Review the source and your save options before sending it to TorBox.",
@@ -178,58 +173,81 @@ struct SearchView: View {
                             ForEach(local.prefix(3)) { movie in LocalSearchRow(movie: movie) }
                         }
                     }
-                    ForEach(visible, id: \.self) { kind in
-                        resultGroup(kind)
-                    }
-                    if visible.allSatisfy({ !loading.contains($0) && (results[$0] ?? []).isEmpty && failures[$0] == nil }) && (filter != nil || local.isEmpty) {
-                        EmptyPanel(icon: "magnifyingglass", title: "No matches", description: "Try a shorter title, a different spelling, or paste a magnet or direct link.", button: "Add link") {
-                            model.panel = .add(nil)
-                        }
-                    }
+                    SearchSections(term: term, columns: columns, hasLocalMatches: !local.isEmpty, filter: $filter)
                 }
             }.padding(.horizontal, SpoolLayout.inset).padding(.bottom, 38)
         }
         .id(term)
-        .task(id: "\(retry)-\(term)") { await search() }
     }
+}
 
-    @ViewBuilder func resultGroup(_ kind: MediaKind) -> some View {
-        let found = results[kind] ?? []
-        if !found.isEmpty || loading.contains(kind) || failures[kind] != nil {
-            VStack(alignment: .leading, spacing: 14) {
-                SectionHeading(title: kind.name, action: filter == nil && found.count > columns ? { filter = kind } : nil)
-                if let problem = failures[kind] {
-                    InlineError(message: problem) { retry += 1 }
-                } else if loading.contains(kind) {
-                    ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 56)
-                } else {
-                    PosterGrid(titles: found, columns: columns, firstRowOnly: filter == nil, order: model.sortOrder(for: .search))
+// The enclosing scroll view is keyed by the query. Each new term owns a fresh
+// set of requests, while filtering and resizing keep the current ones alive.
+private struct SearchSections: View {
+    @Environment(AppModel.self) private var model
+    let term: String
+    let columns: Int
+    let hasLocalMatches: Bool
+    @Binding var filter: MediaKind?
+    @State private var results: [MediaKind: Result<SearchMatches, SpoolError>] = [:]
+    @State private var retries: [MediaKind: Int] = [:]
+
+    var body: some View {
+        let order = model.sortOrder(for: .search)
+        let visible = filter.map { [$0] } ?? MediaKind.allCases
+        let kinds = order == .relevance ? visible.sorted { exact($0) && !exact($1) } : visible
+        VStack(alignment: .leading, spacing: 20) {
+            if !hasLocalMatches && kinds.allSatisfy({ matches($0)?.titles.isEmpty == true }) {
+                EmptyPanel(icon: "magnifyingglass", title: "No matches", description: "Try a shorter title, a different spelling, or paste a magnet or direct link.", button: "Add link") {
+                    model.panel = .add(nil)
+                }
+            } else {
+                ForEach(kinds, id: \.self) { kind in
+                    let items = matches(kind)
+                    let count = items?.titles.count ?? 0
+                    VStack(alignment: .leading, spacing: 14) {
+                        SectionHeading(title: kind.name, count: items?.titles.count,
+                                       action: filter == nil && count > columns ? { filter = kind } : nil)
+                        switch results[kind] {
+                        case nil:
+                            ProgressView().controlSize(.small).frame(maxWidth: .infinity, minHeight: 56)
+                        case .failure(let error):
+                            InlineError(message: error.message) { retries[kind, default: 0] += 1 }
+                        case .success(let found):
+                            if found.titles.isEmpty {
+                                Text("No matches").foregroundStyle(Color.soft)
+                            } else {
+                                PosterGrid(titles: order == .relevance ? found.relevant : found.titles,
+                                           columns: columns, firstRowOnly: filter == nil, order: order)
+                            }
+                        }
+                    }
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .task(id: retries[.movie]) { await load(.movie) }
+        .task(id: retries[.series]) { await load(.series) }
+        .task(id: retries[.archive]) { await load(.archive) }
     }
 
-    private func search() async {
-        results = [:]
-        failures = [:]
-        let text = String(term.prefix(180))
-        guard source == nil, SourceInput.isTitleSearch(term, key: model.key) else { loading = []; return }
-        loading = Set(MediaKind.allCases)
-        do { try await Task.sleep(for: .milliseconds(360)) } catch { return }
-        let catalog = model.catalog
-        await withTaskGroup(of: (MediaKind, [Title], String?).self) { group in
-            for kind in MediaKind.allCases {
-                group.addTask {
-                    do { return (kind, try await catalog.browse(kind, search: text), nil) }
-                    catch { return (kind, [], HTTP.friendly(error)) }
-                }
-            }
-            for await (kind, items, error) in group {
-                guard !Task.isCancelled else { return }
-                loading.remove(kind)
-                results[kind] = items
-                failures[kind] = error
-            }
+    private func matches(_ kind: MediaKind) -> SearchMatches? {
+        try? results[kind]?.get()
+    }
+
+    private func exact(_ kind: MediaKind) -> Bool { matches(kind)?.hasExactMatch == true }
+
+    private func load(_ kind: MediaKind) async {
+        guard !Task.isCancelled else { return }
+        results[kind] = nil
+        do {
+            if retries[kind] == nil { try await Task.sleep(for: .milliseconds(360)) }
+            let found = try await model.catalog.search(kind, query: term)
+            try Task.checkCancellation()
+            results[kind] = .success(found)
+        } catch {
+            guard !Task.isCancelled else { return }
+            results[kind] = .failure(SpoolError(HTTP.friendly(error)))
         }
     }
 }

@@ -84,6 +84,8 @@ internal static class Offline
         Console.WriteLine("PASS  Media, filename, episode and URL policies");
         await Discovery();
         Console.WriteLine("PASS  New releases, local calendar dates, aired episodes, Spotlight, paging and refresh");
+        await TitleSearch();
+        Console.WriteLine("PASS  Search relevance, independent timeouts, recovery and cancellation");
         await Security(Path.Combine(folder,"security"));
         Console.WriteLine("PASS  Login persistence, app lock, cancellation, failed saves and deletion");
         await Cloud(folder);
@@ -94,6 +96,8 @@ internal static class Offline
         Console.WriteLine("PASS  Show grouping, season order, saved queue, duplicate copies, skipping and missing files");
         await SortingAndRemoval(Path.Combine(folder,"library"));
         Console.WriteLine("PASS  Browse order, dates, library preferences, removal, recycle cancellation and file checks");
+        await GroupRemoval(Path.Combine(folder,"group-removal"));
+        Console.WriteLine("PASS  Season and show removal, confirmation scope, partial moves and queue recovery");
         await TransferChecks(folder);
         Console.WriteLine("PASS  Redirects, signed tokens, link checks, sizes and resume");
         await Queue(Path.Combine(folder,"queue"));
@@ -102,6 +106,58 @@ internal static class Offline
         Console.WriteLine("PASS  Account-specific TorBox cleanup, pack safety, failures, manual deletion and retries");
         Console.WriteLine($"PASS  {count} offline assertions");
     });
+    private sealed class SearchHandler : HttpMessageHandler
+    {
+        public int Movies, Shows, Archive;
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var uri = request.RequestUri!;
+            if (request.Headers.Authorization != null) throw new Exception("Credential in public search");
+            if (uri.Host == "archive.org")
+            {
+                Interlocked.Increment(ref Archive);
+                await Task.Delay(Timeout.Infinite,ct);
+            }
+            if (uri.AbsolutePath.Contains("/series/"))
+            {
+                if (Interlocked.Increment(ref Shows) == 1) await Task.Delay(Timeout.Infinite,ct);
+                return MockTorBox.Json(new { metas = new[] {
+                    new { id="tt2", name="Dungeon" }, new { id="tt21621494", name="Delicious in Dungeon" },
+                    new { id="tt3", name="Dungeon II" }
+                }});
+            }
+            Interlocked.Increment(ref Movies);
+            return MockTorBox.Json(new { metas = new[] { new { id="tt1", name="A Week in the Dungeon" } } });
+        }
+    }
+
+    private static async Task TitleSearch()
+    {
+        var handler = new SearchHandler();
+        using var network = new Network(handler);
+        var catalog = new Catalog(network,TimeSpan.FromMilliseconds(100));
+        const string query = "delicious in dungeon";
+        var movies = new CatalogListing(new(Kind.Movie,query));
+        var shows = new CatalogListing(new(Kind.Series,query));
+        var archive = new CatalogListing(new(Kind.Archive,query));
+        var now = DateTimeOffset.Now;
+        var tasks = Task.WhenAll(movies.Load(catalog,now,default),shows.Load(catalog,now,default),archive.Load(catalog,now,default));
+        Check(!movies.Loading && movies.Page.Films.Length == 1 && shows.Loading && archive.Loading,"Movies load independently");
+        await tasks.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(handler is { Movies:1, Shows:2, Archive:2 },"Only stalled sources retry, once each");
+        Check(!archive.Loading && archive.Error != null && !shows.Loading && shows.Error == null,"One timeout leaves the other sections usable");
+        Check(shows.HasExactMatch && !movies.HasExactMatch,"Match a title regardless of case");
+        Check(shows.SearchResults(MediaSort.Relevance).Select(f => f.Id).SequenceEqual(["tt21621494","tt2","tt3"]),"Exact title above loose matches");
+        Check(shows.Page.Films.Select(f => f.Id).SequenceEqual(["tt2","tt21621494","tt3"]),"Provider order is preserved");
+        Check(shows.SearchResults(MediaSort.ReverseTitle).First().Id=="tt3","Explicit sorting is respected");
+        using var cancel = new CancellationTokenSource();
+        var old = new CatalogListing(new(Kind.Archive,"Old title"));
+        var pending = old.Load(catalog,now,cancel.Token);
+        cancel.Cancel();
+        await pending.WaitAsync(TimeSpan.FromSeconds(2));
+        Check(!old.Loading && old.Error == null && handler.Archive == 3,"Editing a search cancels the request without retrying");
+    }
+
     private static async Task Discovery()
     {
         var launch = new DateTimeOffset(2026,12,18,12,0,0,TimeSpan.Zero);
@@ -333,28 +389,102 @@ internal static class Offline
         var subtitle=Path.ChangeExtension(two.Path,"srt");
         File.WriteAllText(subtitle,"subtitle");
         Check(target.CanRecycle,"Confirm a video before recycling");
-        try { session.RemoveMovie(target,_ => throw new OperationCanceledException()); throw new UserError("Unexpected recycle"); }
+        try { session.RemoveFromLibrary(target,_ => throw new OperationCanceledException()); throw new UserError("Unexpected recycle"); }
         catch (OperationCanceledException) {}
-        try { session.RemoveMovie(target,_ => throw new UnauthorizedAccessException()); throw new UserError("Unexpected recycle"); }
+        try { session.RemoveFromLibrary(target,_ => throw new UnauthorizedAccessException()); throw new UserError("Unexpected recycle"); }
         catch (UnauthorizedAccessException) {}
         Check(store.Load().QueuedMovies().First().Position == 42 && File.Exists(two.Path),"Cancellation and errors keep the entry and queue");
         var bin=Path.Combine(folder,"in-bin");
-        Check(session.RemoveMovie(target,path => File.Move(path,bin)) && !File.Exists(two.Path) && File.Exists(bin),"Recycle one confirmed video");
+        Check(session.RemoveFromLibrary(target,path => File.Move(path,bin)) && !File.Exists(two.Path) && File.Exists(bin),"Recycle one confirmed video");
         Check(store.Load().PlayQueue.SequenceEqual([ten.Id]) && File.Exists(subtitle) && File.Exists(ten.Path),"Keep subtitle and sibling episode");
-        Check(!session.RemoveMovie(target,_ => throw new Exception("Stale selection")),"Ignore stale confirmation");
-        Check(session.RemoveMovie(new(ten)) && File.Exists(ten.Path) && store.Load().PlayQueue.Count == 0,"Library-only leaves file on PC");
+        Check(!session.RemoveFromLibrary(target,_ => throw new Exception("Stale selection")),"Ignore stale confirmation");
+        Check(session.RemoveFromLibrary(new(ten)) && File.Exists(ten.Path) && store.Load().PlayQueue.Count == 0,"Library-only leaves file on PC");
         var replaced=new LibraryRemoval(last);
         File.WriteAllText(last.Path,"replacement");
-        await Throws(() => Task.FromResult(session.RemoveMovie(replaced,_ => throw new Exception("Recycled replacement"))),"Changed video");
+        await Throws(() => Task.FromResult(session.RemoveFromLibrary(replaced,_ => throw new Exception("Recycled replacement"))),"Changed video");
         Check(state.Movies.Contains(last) && File.Exists(last.Path),"Keep replacement and library entry");
         File.Delete(last.Path);
         Check(!new LibraryRemoval(last).CanRecycle,"Do not recycle a missing file");
         Directory.CreateDirectory(last.Path);
-        Check(!new LibraryRemoval(last).CanRecycle && session.RemoveMovie(new(last)) && Directory.Exists(last.Path),"Never delete directories");
+        Check(!new LibraryRemoval(last).CanRecycle && session.RemoveFromLibrary(new(last)) && Directory.Exists(last.Path),"Never delete directories");
         File.Delete(store.FilePath);
         Directory.CreateDirectory(store.FilePath);
-        Check(!session.RemoveMovie(new(film),_ => throw new Exception("Unsaved recycle")) && File.Exists(film.Path),"Save failure prevents recycling");
-        Check(!session.RemoveMovie(new(film)) && state.Movies.Contains(film),"Undo library-only removal on save failure");
+        Check(!session.RemoveFromLibrary(new(film),_ => throw new Exception("Unsaved recycle")) && File.Exists(film.Path),"Save failure prevents recycling");
+        Check(!session.RemoveFromLibrary(new(film)) && state.Movies.Contains(film),"Undo library-only removal on save failure");
+    }
+
+    private static async Task GroupRemoval(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        using var network=new Network(new Handler(_ => throw new Exception("Local removal contacted a service")));
+        var store=new LibraryStore(folder);
+        var session=new Session(network,store,new Memory());
+        var library=session.Library;
+        var series=new Film("tt1",Kind.Series,"Test Pattern");
+        Movie Import(string name,Selection? selection=null)
+        {
+            var path=Path.Combine(folder,name);
+            File.WriteAllText(path,"video");
+            return library.Import(path,selection);
+        }
+        LocalEntry Show() => LocalLibrary.Group(library.Movies).Single(s => s.Id == series.Key);
+        var first=Import("renamed.mkv",new(series,new(1,1)));
+        var copy=Import("Test.Pattern.S01E01.mp4");
+        var second=Import("Test.Pattern.S01E02.mp4");
+        var other=Import("other.mkv",new(series,new(2,1)));
+        var special=Import("special.mkv",new(series,new(0,1)));
+        var film=Import("film.mp4");
+        library.Watchlist.Add(series);
+        library.PlayQueue.AddRange([second.Id,other.Id,copy.Id,film.Id,first.Id]);
+        var show=Show();
+        var season=new LibraryRemoval(show,show.Seasons[0]);
+        Check(season.Movies.Count == 3 && season.Detail.Contains("Season 1") && season.Detail.Contains("3 videos (including extra copies)"),"Confirm every copy of one season");
+        var later=Import("later.mp4",new(series,new(1,3)));
+        Check(session.RemoveFromLibrary(season) && season.Movies.All(m => File.Exists(m.Path)),"Remove season only, keep files");
+        var saved=store.Load();
+        Check(saved.Movies.Select(m => m.Id).SequenceEqual([later.Id,film.Id,special.Id,other.Id]) &&
+            saved.PlayQueue.SequenceEqual([other.Id,film.Id]) && saved.Watchlist.Single().Id == series.Id,"Persist the remaining seasons, later download, queue order and watchlist");
+        Check(!session.RemoveFromLibrary(season,_ => throw new Exception("Stale confirmation")),"Do not replay a season confirmation");
+
+        var namesake=Import("different.mp4",new(series with { Id="tt2" },new(2,1)));
+        var subtitle=Path.ChangeExtension(other.Path,"srt");
+        File.WriteAllText(subtitle,"captions");
+        var all=new LibraryRemoval(Show());
+        Check(all.Movies.Count == 3 && all.Detail.Contains("2 seasons + Specials"),"All seasons includes specials and excludes a namesake");
+        File.WriteAllText(special.Path,"replacement");
+        await Throws(() => Task.FromResult(session.RemoveFromLibrary(all,_ => throw new Exception("Started moving before verification"))),"Preflight later files");
+        Check(library.Movies.Count == 5 && all.Movies.All(m => File.Exists(m.Path)),"Changed file prevents the entire move");
+
+        File.Delete(special.Path);
+        var mixed=new LibraryRemoval(Show());
+        Check(mixed.VerifiedCount == 2 && mixed.CanRecycle,"Count verifiable files before confirmation");
+        File.WriteAllText(special.Path,"other");
+        Check(session.RemoveFromLibrary(mixed,path => File.Move(path,path+".bin")),"Move only the confirmed files");
+        saved=store.Load();
+        Check(saved.Movies.Select(m => m.Id).SequenceEqual([namesake.Id,film.Id]) && saved.PlayQueue.SequenceEqual([film.Id]) &&
+            File.Exists(namesake.Path) && File.Exists(subtitle) && File.Exists(special.Path) &&
+            !File.Exists(other.Path) && !File.Exists(later.Path),"Preserve unrelated videos, new files and subtitles");
+
+        var videos=Enumerable.Range(1,3).Select(n => Import($"more-{n}.mp4",new(series,new(3,n)))).ToArray();
+        videos[1].Position=42;
+        library.PlayQueue.AddRange(videos.Select(m => m.Id));
+        string? notice=null;
+        session.Notification += text => notice=text;
+        Check(!session.RemoveFromLibrary(new(Show()),path => {
+            if (path == videos[1].Path) throw new OperationCanceledException();
+            File.Move(path,path+".bin");
+        }) && notice?.Contains("1 of 3") == true,"Report partial recycle on system cancellation");
+        saved=store.Load();
+        Check(!File.Exists(videos[0].Path) && File.Exists(videos[1].Path) && File.Exists(videos[2].Path) &&
+            saved.Movies.Count == 4 && saved.PlayQueue.SequenceEqual([film.Id,videos[1].Id,videos[2].Id]) &&
+            saved.Movies.Single(m => m.Id == videos[1].Id).Position==42,"Keep unprocessed episodes, progress and queue");
+        var remaining=new LibraryRemoval(Show());
+        var original=library.Movies.ToArray();
+        File.Delete(store.FilePath);
+        Directory.CreateDirectory(store.FilePath);
+        Check(!session.RemoveFromLibrary(remaining,_ => throw new Exception("Unwritable library")),"No moves if library cannot save");
+        Check(!session.RemoveFromLibrary(remaining) && library.Movies.SequenceEqual(original) &&
+            library.PlayQueue.SequenceEqual(saved.PlayQueue),"Restore every library entry and queue position on save failure");
     }
 
     private static async Task Input()

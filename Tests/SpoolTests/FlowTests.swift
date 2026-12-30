@@ -155,9 +155,10 @@ private actor TestReceiver: FileDownloading {
         model.addToQueue(first)
         model.addToQueue(second)
         model.remember(first.id, position: 14, duration: 50, finished: false)
-        let target = try #require(LocalVideoFile(first))
+        let target = LibraryRemoval(first)
+        #expect(target.canTrash)
         let bin = test.folder.appendingPathComponent("in-trash")
-        model.removeMovie(first, trash: target) { try FileManager.default.moveItem(at: $0, to: bin) }
+        model.removeFromLibrary(target, trash: true) { try FileManager.default.moveItem(at: $0, to: bin) }
         let saved = try model.store.load()
         #expect(saved.movies == [second] && saved.playQueue == [second.id])
         #expect(!first.isReadable && second.isReadable)
@@ -165,7 +166,7 @@ private actor TestReceiver: FileDownloading {
         #expect(try Data(contentsOf: bin) == Data("fixture".utf8))
         #expect(await test.cloud.deletions.isEmpty)
         #expect(model.cloud == [item])
-        model.removeMovie(second)
+        model.removeFromLibrary(LibraryRemoval(second))
         #expect(second.isReadable && model.queuedMovies.isEmpty)
         #expect(try model.store.load().movies.isEmpty)
     }
@@ -180,12 +181,13 @@ private actor TestReceiver: FileDownloading {
         let movie = try #require(model.state.movies.first)
         model.remember(movie.id, position: 25, duration: 200, finished: false)
         model.addToQueue(movie)
-        let target = try #require(LocalVideoFile(movie))
-        model.removeMovie(movie, trash: target) { _ in throw CocoaError(.fileWriteNoPermission) }
+        let target = LibraryRemoval(movie)
+        #expect(target.canTrash)
+        model.removeFromLibrary(target, trash: true) { _ in throw CocoaError(.fileWriteNoPermission) }
         #expect(model.alert?.contains("Trash") == true)
         #expect(model.queuedMovies.first?.position == 25 && movie.isReadable)
         try Data("replaced".utf8).write(to: path, options: .atomic)
-        model.removeMovie(movie, trash: target) { _ in Issue.record("A replacement reached Trash") }
+        model.removeFromLibrary(target, trash: true) { _ in Issue.record("A replacement reached Trash") }
         #expect(model.alert?.contains("changed") == true)
         #expect(try Data(contentsOf: path) == Data("replaced".utf8))
         let saved = try model.store.load()
@@ -197,7 +199,7 @@ private actor TestReceiver: FileDownloading {
         try FileManager.default.removeItem(at: path)
         try FileManager.default.createSymbolicLink(at: path, withDestinationURL: model.store.file)
         #expect(LocalVideoFile(movie) == nil)
-        model.removeMovie(movie)
+        model.removeFromLibrary(LibraryRemoval(movie))
         #expect(try model.store.load().movies.isEmpty)
         #expect(FileManager.default.fileExists(atPath: path.path))
     }
@@ -210,11 +212,12 @@ private actor TestReceiver: FileDownloading {
         try Data("original".utf8).write(to: path)
         model.importMovies([path])
         let movie = try #require(model.state.movies.first)
-        let file = try #require(LocalVideoFile(movie))
+        let target = LibraryRemoval(movie)
+        #expect(target.canTrash)
         try FileManager.default.removeItem(at: model.store.file)
         try FileManager.default.createDirectory(at: model.store.file, withIntermediateDirectories: false)
-        model.removeMovie(movie, trash: file) { _ in Issue.record("Unwritable library allowed trash") }
-        model.removeMovie(movie)
+        model.removeFromLibrary(target, trash: true) { _ in Issue.record("Unwritable library allowed trash") }
+        model.removeFromLibrary(LibraryRemoval(movie))
         #expect(model.state.movies == [movie] && movie.isReadable)
         #expect(model.alert?.contains("Couldn’t save") == true)
     }
@@ -460,7 +463,7 @@ private actor TestReceiver: FileDownloading {
         #expect(test.memory.read() == nil)
         #expect(next.profile == nil)
         #expect(FileManager.default.fileExists(atPath: movie.path.path))
-        next.removeMovie(movie)
+        next.removeFromLibrary(LibraryRemoval(movie))
         #expect(FileManager.default.fileExists(atPath: movie.path.path))
     }
 

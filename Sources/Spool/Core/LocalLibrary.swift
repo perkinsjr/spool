@@ -92,6 +92,14 @@ struct LocalShow: Identifiable {
     var movies: [LocalMovie] { seasons.flatMap { $0.episodes.map(\.movie) } }
     var count: Int { seasons.reduce(0) { $0 + $1.count } }
 
+    var seasonSummary: String {
+        guard seasons.count > 1 else { return seasons.first?.name ?? "" }
+        let specials = seasons.last?.number == 0
+        let count = seasons.count - (specials ? 1 : 0)
+        let label = count == 1 ? seasons[0].name : "\(count) seasons"
+        return specials ? "\(label) + Specials" : label
+    }
+
     func preferredSeason(for filter: LocalLibrary.Filter) -> Int? {
         let matching = seasons.filter { $0.episodes.contains { filter.includes($0.movie) } }
         let inProgress = matching.flatMap(\.episodes).filter { filter.includes($0.movie) && $0.movie.canResume }

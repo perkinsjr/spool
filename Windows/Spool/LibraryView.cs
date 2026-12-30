@@ -9,12 +9,18 @@ internal sealed partial class MainWindow
 
     private bool MatchesTab(Movie m) => mediaTab == 0 || (mediaTab == 1 ? m.Resume : m.Finished);
 
-    private Control LibraryView()
+    private Control LibraryView(ref double offset)
     {
         var entries = LocalLibrary.Group(State.Movies);
         if (route.LocalShow != null && entries.FirstOrDefault(e => e.Id == route.LocalShow && e.IsShow) is {} show)
             return LocalShowView(show);
-        if (route.LocalShow != null) route=route with {LocalShow=null,SeasonNumber=null};
+        if (route.LocalShow != null)
+        {
+            // Removing the last episode also closes this show's detail page.
+            route = history.TryPeek(out var previous) && previous is { Page: Page.Library, LocalShow: null }
+                ? history.Pop() : new(Page.Library);
+            offset = route.Offset;
+        }
         var header = Heading("On This PC",Row(9,Btn("Open folder",() => ShowFolder(State.Folder),"folder"),
             Btn("Open video",() => _ = PickFiles(),"plus","primary")));
         if (entries.Length == 0) return Stack(24,header,Empty("play","Your offline library",
@@ -71,7 +77,7 @@ internal sealed partial class MainWindow
         var scene = art.Picture(entry.Film?.Background,0,true,720,entry.Name);
         var layers = Layers(scene,new Border { Background = VerticalFade((0,"#1705080D"),(.50,"#0905080D"),(1,"#8E05080D")) });
         var overlay = Brush("#D80A0B0F");
-        var info = entry.IsShow ? Format.Join(detail,seasons.Length == 1 ? seasons[0].Name : $"{seasons.Length} seasons",
+        var info = entry.IsShow ? Format.Join(detail,entry.SeasonSummary,
             total == 1 ? "1 episode" : $"{total} episodes") : Format.Join(detail,Media.Extension(movie.Path).ToUpperInvariant(),Format.Bytes(movie.Bytes));
         if (entry.IsShow)
         {
@@ -105,10 +111,30 @@ internal sealed partial class MainWindow
             () => { if (entry.IsShow) Browse(); else Play(movie); }).Align(HorizontalAlignment.Stretch);
         button.Hint(entry.IsShow ? $"Browse seasons of {entry.Name}" : movie.Path);
         button.IsEnabled=available;
-        if (entry.IsShow) return button;
+        if (entry.IsShow)
+        {
+            button.ContextMenu = RemovalMenu(entry);
+            return button;
+        }
         var options=Tool("dots","Video options",() => VideoOptions(movie,null))
             .Align(HorizontalAlignment.Right,VerticalAlignment.Bottom).MarginOf(0,0,0,6);
         return Layers(button,options);
+    }
+
+    private ContextMenu RemovalMenu(LocalEntry show, LocalSeason? selected = null)
+    {
+        var menu = new ContextMenu();
+        void Add(string label, LocalSeason? season)
+        {
+            var item = new MenuItem { Header = label };
+            item.Click += (_,_) => ConfirmRemoval(new LibraryRemoval(show,season));
+            menu.Items.Add(item);
+        }
+        if (selected != null) Add($"Remove {selected.Name}…",selected);
+        else foreach (var season in show.Seasons) Add($"Remove {season.Name}…",season);
+        menu.Items.Add(new Separator());
+        Add("Remove entire show…",null);
+        return menu;
     }
 
     private Control LocalShowView(LocalEntry show)
@@ -116,6 +142,7 @@ internal sealed partial class MainWindow
         var seasons=show.Seasons;
         int index=Math.Max(0,Array.FindIndex(seasons,s => s.Number == route.SeasonNumber));
         var season=seasons[index];
+        if (route.SeasonNumber != season.Number) route=route with {SeasonNumber=season.Number};
         var picker=Options(seasons.Select(s => s.Name),index,i =>
         {
             if (i == index) return;
@@ -137,6 +164,11 @@ internal sealed partial class MainWindow
         var numbers = Row(12,picker,Txt($"{season.Watched} of {season.Count} watched",13,Soft),progress);
         var actions = Row(10,play,add);
         if (show.Film is {} film) actions.Children.Add(Btn("Show details",() => OpenFilm(film),style:"ghost",tint:Soft));
+        var menu = RemovalMenu(show,season);
+        menu.Placement = PlacementMode.Bottom;
+        var remove = Btn("Remove",menu.Open,"trash","ghost",Soft).Hint("Remove a season or the entire show from your library");
+        remove.ContextMenu = menu;
+        actions.Children.Add(remove);
         var name=Display(show.Name,Usable < 700 ? 36 : 42,2).Hint(show.Name);
         name.MaxWidth=550;
         var top=Stack(13,Row(7,IconOf("pc",15,Accent),Eyebrow("On This PC",Accent)),name.StartAt(),numbers,actions.MarginOf(0,7,0,0));
@@ -232,26 +264,41 @@ internal sealed partial class MainWindow
 
     private void ConfirmRemoval(LibraryRemoval target)
     {
+        var count=target.Movies.Count;
         void Remove(bool recycle)
         {
+            if (playerHost.IsVisible) { Toast("Close the player before removing videos."); return; }
             try
             {
-                if (session.RemoveMovie(target,recycle ? MoveToRecycleBin : null))
-                    Toast(recycle ? "Video removed from this PC" : "Removed from library");
-                Dismiss();
+                if (!session.RemoveFromLibrary(target,recycle ? MoveToRecycleBin : null)) return;
+                if (recycle)
+                {
+                    var moved = target.VerifiedCount == 1 ? "1 file" : $"{target.VerifiedCount} files";
+                    Toast(target.VerifiedCount == count ? $"{moved} removed from this PC" : $"{count} entries removed, {moved} removed from this PC");
+                }
+                else Toast(count == 1 ? "Removed from library" : $"{count} videos removed from library");
             }
-            catch (OperationCanceledException) { Dismiss(); }
+            catch (OperationCanceledException) { }
             catch (Exception ex) { Toast(UserError.Explain(ex)); }
+            finally { Dismiss(); }
         }
         var cancel=Btn("Cancel",Dismiss);
         var actions=Row(9,cancel,Btn("Remove only",() => Remove(false))).EndAt();
         if (target.CanRecycle)
             actions.Children.Add(Btn("Move to Recycle Bin",() => Remove(true),"trash",tint:Bad));
-        var choice=target.CanRecycle
-            ? "Choose “Remove only” to keep the file on your PC. Windows will warn you if the file can’t go in the Recycle Bin."
-            : "Spool can’t verify this file, so you can only remove its library entry.";
-        Modal("Remove from library?",Stack(14,Copy(target.Movie.Path,Ink),
-            Copy(choice),Copy("Removing this video clears its progress and takes it out of your queue. TorBox is unaffected.",Dim),actions),560,cancel);
+        string choice;
+        if (!target.CanRecycle)
+            choice = count == 1 ? "Spool can’t verify this file, so you can only remove its library entry."
+                : "Spool can’t verify these files, so only library removal is available.";
+        else
+        {
+            choice = target.VerifiedCount == count
+                ? $"Choose “Remove only” to keep the {(count == 1 ? "file" : "files")} on your PC."
+                : $"Spool verified {target.VerifiedCount} of {count} files. “Move to Recycle Bin” moves only those files. “Remove only” keeps them all. Both choices clear all {count} entries.";
+            choice += " Windows will warn you if a file can’t go in the Recycle Bin.";
+        }
+        Modal(target.Question,Stack(14,Copy(target.Detail,Ink),
+            Copy(choice),Copy("Removal clears playback progress and queue entries. TorBox is unaffected.",Dim),actions),560,cancel);
     }
 
     private Control SettingsView()
@@ -343,7 +390,7 @@ internal sealed partial class MainWindow
             IsEnabled=!Program.CompatibilityRuntime,Foreground=Soft };
         software.IsCheckedChanged += (_,_) => { State.SoftwareVideo=software.IsChecked == true; session.Save(false); };
         var video=Setting(software,"Try this if a video has sound but no picture. The change applies the next time you open a video.");
-        var about=Stack(11,Txt("Spool for Windows  ·  1.5.0",16,Ink,SemiBold),
+        var about=Stack(11,Txt("Spool for Windows  ·  1.6.0",16,Ink,SemiBold),
             Copy("Search uses Cinemeta and Internet Archive. Opening a title queries Torrentio. When connected, Spool checks torrent hashes with TorBox. Only download media you have permission to use.",Dim),
             Row(10,Btn("Keyboard shortcuts",Shortcuts,"pc"),Btn("Acknowledgements",Notices,"file","ghost",Soft)));
         return Stack(23,Heading("Settings"),Box(access,Gradient((0,"#2E2121"),(.55,"#181A20")),20,14,Rim),

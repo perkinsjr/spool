@@ -2,8 +2,43 @@ using System.Text.RegularExpressions;
 
 namespace Spool;
 
-// Keep the confirmation tied to a single library entry and the file the user saw.
-public sealed class LibraryRemoval(Movie movie)
+// Snapshot the displayed entries, including alternate copies that playback skips.
+// Don't repeat a title search when the user confirms or include later downloads.
+public sealed class LibraryRemoval
+{
+    public string Question { get; }
+    public string Detail { get; }
+    public IReadOnlyList<Movie> Movies { get; }
+    internal LocalVideoFile[] Files { get; }
+    public int VerifiedCount => Files.Length;
+    public bool CanRecycle => VerifiedCount > 0;
+
+    public LibraryRemoval(Movie movie)
+    {
+        Movies = [movie];
+        Question = "Remove from library?";
+        Detail = movie.Path;
+        Files = Inspect(Movies);
+    }
+
+    public LibraryRemoval(LocalEntry show, LocalSeason? season = null)
+    {
+        var seasons = season == null ? show.Seasons : [season];
+        Movies = seasons.SelectMany(s => s.Episodes).Select(e => e.Movie).ToArray();
+        Question = season == null ? "Remove entire show?" : $"Remove {season.Name}?";
+        var year = show.Film?.Year.Trim();
+        var name = string.IsNullOrEmpty(year) ? show.Name : $"{show.Name} ({year})";
+        var videos = Movies.Count == 1 ? "1 video" : $"{Movies.Count} videos";
+        if (Movies.Count > seasons.Sum(s => s.Count)) videos += " (including extra copies)";
+        Detail = name + "\n" + Format.Join(season?.Name ?? show.SeasonSummary,videos);
+        Files = Inspect(Movies);
+    }
+
+    private static LocalVideoFile[] Inspect(IEnumerable<Movie> movies) =>
+        movies.Select(m => new LocalVideoFile(m)).Where(f => f.CanRecycle).ToArray();
+}
+
+internal sealed class LocalVideoFile(Movie movie)
 {
     public Movie Movie { get; } = movie;
     private sealed record Stamp(long Size,DateTime Created,DateTime Modified);
@@ -24,10 +59,15 @@ public sealed class LibraryRemoval(Movie movie)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
     }
 
-    internal void Recycle(Action<string> recycle)
+    internal void Verify()
     {
         if (file == null || file != Inspect(Movie))
             throw new UserError("The file changed or is unavailable. Check it in Explorer before trying again.");
+    }
+
+    internal void Recycle(Action<string> recycle)
+    {
+        Verify();
         recycle(Movie.Path);
         if (File.Exists(Movie.Path)) throw new UserError("Windows couldn’t remove the video. It’s still in your library.");
     }
@@ -55,6 +95,17 @@ public sealed record LocalSeason(int Number, LocalEpisode[] Episodes)
 public sealed record LocalEntry(string Id, string Name, Film? Film, Movie[] Movies, LocalSeason[] Seasons)
 {
     public bool IsShow => Seasons.Length != 0;
+    public string SeasonSummary
+    {
+        get
+        {
+            if (Seasons.Length <= 1) return Seasons.FirstOrDefault()?.Name ?? "";
+            var specials = Seasons[^1].Number == 0;
+            int count = Seasons.Length - (specials ? 1 : 0);
+            var label = count == 1 ? Seasons[0].Name : $"{count} seasons";
+            return specials ? label + " + Specials" : label;
+        }
+    }
 }
 
 // Derived from local metadata and names only. Never rename files or rewrite saved selections.

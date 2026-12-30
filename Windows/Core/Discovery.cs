@@ -106,6 +106,11 @@ public sealed class CatalogListing(CatalogFeed feed)
     public DateTimeOffset? LastSuccess { get; private set; }
     public string? Error { get; private set; }
     public bool RetryMore { get; private set; }
+    public bool HasExactMatch => Page.Films.Any(ExactMatch);
+    private bool ExactMatch(Film film) => film.Name.Trim().Equals(feed.Query.Trim(),StringComparison.OrdinalIgnoreCase);
+    public IEnumerable<Film> SearchResults(MediaSort order) => order == MediaSort.Relevance
+        ? Page.Films.OrderByDescending(ExactMatch)
+        : order.Titles(Page.Films);
     private DateTimeOffset? lastAttempt;
     private int pages;
 

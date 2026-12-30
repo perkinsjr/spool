@@ -352,28 +352,30 @@ enum Panel: Identifiable {
         save()
     }
 
-    func removeMovie(_ movie: LocalMovie, trash file: LocalVideoFile? = nil,
-                     moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
-        guard !appLock.locked, let current = state.movies.first(where: { $0.id == movie.id }),
-              current.path == movie.path else { return }
-        guard playing?.id != current.id else { alert = "Close the player before removing this video."; return }
-        if let file {
-            guard save() else { return }
-            do { try moveToTrash(file.verifiedPath(for: current)) }
-            catch {
-                alert = (error as? SpoolError)?.message ??
-                    "Couldn’t move “\(current.path.lastPathComponent)” to Trash. Check access in Finder. The video is still in your library."
-                return
-            }
-        }
+    func removeFromLibrary(_ target: LibraryRemoval, trash: Bool = false,
+                           moveToTrash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }) {
+        guard !appLock.locked, !trash || save() else { return }
         let previous = state
-        state.movies.removeAll { $0.id == current.id }
-        state.playQueue?.removeAll { $0 == current.id }
+        var problem: String?
+        do {
+            try target.apply(to: &state, playing: playing?.id, trash: trash, moveToTrash: moveToTrash)
+        } catch {
+            problem = error.localizedDescription
+        }
+        let count = previous.movies.count - state.movies.count
+        guard count > 0 else { alert = problem; return }
         guard save() else {
-            if file == nil { state = previous }
-            else { alert = "The video is in Trash, but Spool couldn’t save the library change. Check disk space and folder permissions." }
+            if !trash { state = previous }
+            else { alert = "Files were moved to Trash, but Spool couldn’t save the library change. Check disk space and folder permissions." }
             return
         }
-        toast(file == nil ? "Removed from library" : "Video moved to Trash")
+        if let problem {
+            alert = "\(problem)\n\nMoved \(count) of \(target.movies.count) videos to Trash. The rest are still in your library."
+        } else if trash {
+            let moved = target.verifiedCount == 1 ? "1 file" : "\(target.verifiedCount) files"
+            toast(target.verifiedCount == count ? "\(moved) moved to Trash" : "\(count) entries removed, \(moved) moved to Trash")
+        } else {
+            toast(count == 1 ? "Removed from library" : "\(count) videos removed from library")
+        }
     }
 }
