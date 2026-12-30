@@ -165,4 +165,12 @@ The native window check launches a separate debug app with a temporary library a
 
 See [acknowledgements](../Resources/Acknowledgements.txt) for media credits and library sources. [TorBox authentication](https://api-docs.torbox.app/docs/authentication), [torrents](https://api-docs.torbox.app/docs/torrents), and [web downloads](https://api-docs.torbox.app/docs/web-downloads) describe the service integration.
 
-Run `./Scripts/package.sh` to build the app and create separate binary and source ZIPs in `dist`. The script extracts the app and verifies the signature and executable before writing SHA-256 checksums.
+### Sign and notarize a public release
+
+Running `./Scripts/package.sh` alone builds an ad hoc signed app and creates separate app and source ZIPs in `dist`. For a public release, use Xcode’s Direct Distribution workflow with a team that has [Developer ID access](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/). Xcode can use the team’s cloud-managed signing certificate.
+
+1. Unset `SPOOL_PROVISIONING_PROFILE` and run `./Scripts/build.sh` on an Apple silicon Mac. Use `security find-identity -v -p codesigning` to find the fingerprint of your valid **Apple Development** identity.
+2. Run `python3 Scripts/archive-mac.py --identity <fingerprint>`, replacing `<fingerprint>` with the 40-character value. The script signs a copy with the hardened runtime and adds it to Xcode Organizer. It leaves the app in `dist` unchanged.
+3. In **Xcode → Window → Organizer → Archives**, select the matching Spool version and build. Choose **Distribute App → Direct Distribution**. Check the team and submit the app. Wait for notarization to succeed, then choose **Export Notarized App**.
+4. Run `./Scripts/package.sh --notarized-app "/path/to/export/Spool.app"`. The script checks the version, architecture and [stapled notarization ticket](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). It extracts the ZIP, checks the ticket again and runs Gatekeeper against the extracted app.
+5. Publish `dist/Spool-macOS-arm64.zip` and copy its line from `dist/SHA256SUMS` into the cross-platform `SHA256SUMS.txt`. Keep the four Windows entries. Keep the Xcode archive and development profile on your Mac.
