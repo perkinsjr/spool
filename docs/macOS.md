@@ -6,7 +6,9 @@
 
 [Download Spool for Apple silicon](https://github.com/perkinsjr/spool/releases/latest/download/Spool-macOS-arm64.zip) on macOS 14 or later. Quit Spool if it’s already running, unzip the file, and drag **Spool** into **Applications**. Open it from there or search for Spool in Spotlight.
 
-The app is ad hoc signed and has not been notarized by Apple. macOS may show a warning. You can compare the ZIP’s SHA-256 hash with the [published checksums](https://github.com/perkinsjr/spool/releases/latest/download/SHA256SUMS.txt).
+The Mac download is signed with Developer ID and notarized by Apple. The app includes the notarization ticket for offline verification. To check the ZIP, run `shasum -a 256 ~/Downloads/Spool-macOS-arm64.zip` in Terminal and compare the result with the [published checksums](https://github.com/perkinsjr/spool/releases/latest/download/SHA256SUMS.txt).
+
+If you downloaded the original ad hoc build of [Spool 1.6.0](https://github.com/perkinsjr/spool/releases/tag/v1.6.0), download it again to get the notarized copy. The signature and ticket changed the ZIP’s checksum. The app is still version 1.6.0, build 13.
 
 ## Start watching
 
