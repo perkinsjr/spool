@@ -11,7 +11,7 @@ Search for movies and TV shows, send a download to TorBox, save the files to you
 | 64-bit Intel or AMD | [Spool-Setup-x64.exe](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-x64.exe) | [Spool-Windows-x64.zip](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Windows-x64.zip) |
 | Arm64, including Snapdragon | [Spool-Setup-arm64.exe](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-arm64.exe) | [Spool-Windows-arm64.zip](https://github.com/perkinsjr/spool/releases/latest/download/Spool-Windows-arm64.zip) |
 
-Use Windows 10 22H2 or Windows 11. Find the processor type in **Settings → System → About → System type**. These builds are unsigned, so Windows may show an unknown-publisher warning. Compare the SHA-256 hash against the [published checksums](https://github.com/perkinsjr/spool/releases/latest/download/SHA256SUMS.txt) to verify the file you downloaded.
+Use Windows 10 22H2 or Windows 11. Find the processor type in **Settings → System → About → System type**.
 
 - **Installer** — Run the installer for your processor, then open Spool from the Start menu. Setup installs to `%LOCALAPPDATA%\Programs\Spool` for the current user and offers Spool in **Open with** for videos and torrents. Your default apps stay the same.
 - **Portable** — Extract the entire ZIP to a folder before opening `Spool.exe`. Keep the DLLs and the `libvlc` folder together with the executable. This version runs without an installer. It uses the same Windows profile data as the installed app.

@@ -8,7 +8,7 @@ The Unkey project `spool` connects the `web` app to `perkinsjr/spool`. The build
 
 ## Update the site
 
-- Download links follow GitHub’s latest stable release. Keep the five public package names in sync with the release scripts. Check the platform requirements and signing notes when those change.
+- Download links follow GitHub’s latest stable release. Keep the five public package names and platform requirements in sync with the release scripts.
 - The app tour uses full-size Mac window captures from a test library. Use sample data for replacements. Keep personal account names, signed links and private file paths out of the images.
 - The backdrop and feature stills are original illustrations. The Spool mark follows the paths in `Sources/Spool/Views/BrandPaths.swift`. The fonts are served locally with their licenses in `public/fonts/`.
 - The 1200 × 630 share image is `public/images/social.png`. When changing the primary hostname, update the canonical and social URLs together.

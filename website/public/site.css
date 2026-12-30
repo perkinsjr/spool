@@ -320,7 +320,6 @@ article p, .questions p, .downloads > p { color: var(--muted); line-height: 1.62
 .files .button { font-size: 14px; min-height: 44px; padding: 0 18px; min-width: 124px; background: #ffffff0a; border-color: #ffffff32; }
 .files .button:hover { background: #ffffff18; }
 .portable { font-size: 14px; color: #cdcac7; }
-.downloads .notice { margin: 0 auto 10px; max-width: 540px; font-size: 14px; }
 .downloads .text-link { margin-inline: auto; }
 footer { display: flex; gap: 26px; align-items: center; border-top: 1px solid var(--line); padding-block: 40px 50px; }
 footer .brand { font-size: 22px; gap: 7px; }
@@ -397,7 +396,6 @@ footer nav a { gap: 5px; }
   .questions p { margin-right: 10px; }
   .downloads { padding-block: 72px; }
   .downloads > p { font-size: 16px; }
-  .downloads .notice { font-size: 13px; }
   .platforms { width: min(100%, 480px); margin-top: 30px; }
   .platform { gap: 14px; flex-wrap: wrap; }
   .platform p { font-size: 13px; }

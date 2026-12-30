@@ -85,7 +85,7 @@ You can also use **Add link** for magnets, torrent files, info hashes, and direc
 
 Quit Spool before updating. On Mac, unzip the app and drag it to **Applications**. On Windows 10 22H2 or Windows 11, run the installer or extract the entire portable ZIP before opening `Spool.exe`. Both versions include the player.
 
-The Mac app is signed with Developer ID and notarized by Apple. Windows builds are unsigned, so Windows may show a security warning. [Release notes](https://github.com/perkinsjr/spool/releases/latest) · [SHA-256 checksums](https://github.com/perkinsjr/spool/releases/latest/download/SHA256SUMS.txt)
+[Release notes](https://github.com/perkinsjr/spool/releases/latest)
 
 ## While you watch
 
