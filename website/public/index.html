@@ -6,14 +6,20 @@
   <meta name="theme-color" content="#0a0a0a">
   <title>Spool — Your cinema, anywhere. Free for Mac and Windows</title>
   <meta name="description" content="Download whole seasons with TorBox, organize your movies and shows, and watch offline. Spool is a free, open-source video player for Mac and Windows.">
+  <link rel="canonical" href="https://spool-web-james-projects.unkey.app/">
   <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Spool">
+  <meta property="og:url" content="https://spool-web-james-projects.unkey.app/">
   <meta property="og:title" content="Spool — Your cinema, anywhere.">
   <meta property="og:description" content="Download whole seasons and watch offline. Free and open source for Mac and Windows.">
-  <meta property="og:image" content="/images/social.png">
+  <meta property="og:image" content="https://spool-web-james-projects.unkey.app/images/social.png">
+  <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Spool for Mac and Windows set against a sunset over the mountains.">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://spool-web-james-projects.unkey.app/images/social.png">
+  <meta name="twitter:image:alt" content="Spool. Your cinema, anywhere. Free and open source for Mac and Windows.">
   <link rel="icon" type="image/svg+xml" href="/images/mark.svg">
   <link rel="apple-touch-icon" href="/images/spool.png">
   <link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/geist.woff2">
@@ -44,11 +50,22 @@
       </nav>
     </details>
   </header>
-  <main id="main">
+  <main id="main" itemscope itemtype="https://schema.org/SoftwareApplication">
+    <meta itemprop="name" content="Spool">
+    <meta itemprop="applicationCategory" content="MultimediaApplication">
+    <meta itemprop="operatingSystem" content="macOS, Windows">
+    <link itemprop="url" href="https://spool-web-james-projects.unkey.app/">
+    <link itemprop="downloadUrl" href="https://spool-web-james-projects.unkey.app/#download">
+    <link itemprop="license" href="https://github.com/perkinsjr/spool/blob/main/LICENSE">
+    <link itemprop="screenshot" href="https://spool-web-james-projects.unkey.app/images/discover.webp">
+    <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+      <meta itemprop="price" content="0">
+      <meta itemprop="priceCurrency" content="USD">
+    </div>
     <section class="hero" aria-labelledby="title">
       <div class="vista" aria-hidden="true"></div>
       <h1 id="title">Your cinema, <em>anywhere.</em></h1>
-      <p>Download whole seasons with TorBox, organize your library,<br class="wide"> and watch your movies and shows offline.</p>
+      <p itemprop="description">Download whole seasons with TorBox, organize your library,<br class="wide"> and watch your movies and shows offline.</p>
       <div class="actions">
         <a class="button mac primary" title="Apple silicon · macOS 14 or later" aria-label="Download for Mac with Apple silicon" href="https://github.com/perkinsjr/spool/releases/latest/download/Spool-macOS-arm64.zip">
           <svg aria-hidden="true"><use href="/images/icons.svg#apple"></use></svg><span>Download for Mac</span>
@@ -73,7 +90,10 @@
 
     <section class="tour" id="tour" aria-label="App tour">
       <a class="screen" id="screen" href="/images/discover.webp" aria-label="Enlarge the Discover screenshot">
-        <img id="capture" width="2720" height="1800" src="/images/discover.webp" fetchpriority="high" alt="Spool on Mac showing Dune: Part Two in Spotlight, with three videos in Continue watching.">
+        <img id="capture" width="2720" height="1800" src="/images/discover.webp"
+             srcset="/images/discover-small.webp 840w, /images/discover-medium.webp 1440w, /images/discover.webp 2720w"
+             sizes="(max-width: 700px) 94vw, (max-width: 860px) 92vw, (max-width: 1060px) 83vw, (max-width: 1460px) 74vw, 1080px"
+             fetchpriority="high" alt="Spool on Mac showing Dune: Part Two in Spotlight, with three videos in Continue watching.">
         <span class="expand"><svg aria-hidden="true"><use href="/images/icons.svg#expand"></use></svg></span>
       </a>
       <nav class="switcher" aria-label="Choose an app screenshot">
@@ -81,19 +101,19 @@
           data-alt="Spool on Mac showing Dune: Part Two in Spotlight, with three videos in Continue watching.">
           <svg aria-hidden="true"><use href="/images/icons.svg#compass"></use></svg>Discover
         </a>
-        <a href="/images/watchlist.webp" data-caption="Save a title for later without downloading it."
+        <a href="/images/watchlist.webp" data-srcset="/images/watchlist-small.webp 840w, /images/watchlist.webp 2720w" data-caption="Save a title for later without downloading it."
           data-alt="The Watchlist shows saved movies and TV shows with poster art and ratings.">
           <svg aria-hidden="true"><use href="/images/icons.svg#watchlist"></use></svg>Watchlist
         </a>
-        <a href="/images/transfers.webp" data-caption="Follow transfers from TorBox to your computer and resume interrupted downloads."
+        <a href="/images/transfers.webp" data-srcset="/images/transfers-small.webp 840w, /images/transfers.webp 2720w" data-caption="Follow transfers from TorBox to your computer and resume interrupted downloads."
           data-alt="The Downloads view shows an active transfer and saved episodes on this Mac.">
           <svg aria-hidden="true"><use href="/images/icons.svg#download"></use></svg>Downloads
         </a>
-        <a href="/images/library.webp" data-caption="See movies and shows saved on your computer, with time left on each video."
+        <a href="/images/library.webp" data-srcset="/images/library-small.webp 840w, /images/library.webp 2720w" data-caption="See movies and shows saved on your computer, with time left on each video."
           data-alt="Spool’s local library groups episodes by show alongside saved movies.">
           <svg aria-hidden="true"><use href="/images/icons.svg#library"></use></svg>Library
         </a>
-        <a href="/images/seasons.webp" data-caption="Play a season in order or start right where you stopped."
+        <a href="/images/seasons.webp" data-srcset="/images/seasons-small.webp 840w, /images/seasons.webp 2720w" data-caption="Play a season in order or start right where you stopped."
           data-alt="Season 18 of The Long Way Home with two watched episodes and The Night Train ready to resume.">
           <svg aria-hidden="true"><use href="/images/icons.svg#queue"></use></svg>Seasons
         </a>
@@ -116,7 +136,7 @@
       <div class="chapters">
         <article>
           <div class="still" aria-hidden="true">
-            <img loading="lazy" src="/images/lookout.webp" width="1536" height="1024" alt="">
+            <img loading="lazy" src="/images/lookout.webp" width="900" height="600" alt="">
             <div class="overlay quality">
               <span><svg aria-hidden="true"><use href="/images/icons.svg#download"></use></svg>Season 18</span><span>1080p</span>
             </div>
@@ -126,7 +146,7 @@
         </article>
         <article>
           <div class="still" aria-hidden="true">
-            <img loading="lazy" src="/images/glacier.webp" width="1536" height="1024" alt="">
+            <img loading="lazy" src="/images/glacier.webp" width="900" height="600" alt="">
             <div class="overlay next">
               <span><svg aria-hidden="true"><use href="/images/icons.svg#queue"></use></svg>Up next</span><span>Beyond the Glacier</span>
             </div>
@@ -136,7 +156,7 @@
         </article>
         <article>
           <div class="still" aria-hidden="true">
-            <img loading="lazy" src="/images/train.webp" width="1536" height="1024" alt="">
+            <img loading="lazy" src="/images/train.webp" width="900" height="600" alt="">
             <div class="overlay position"><span>13:52</span><i></i><span>50:00</span></div>
           </div>
           <h3>Keep your place</h3>

@@ -10,6 +10,8 @@
 </p>
 
 <p align="center">
+  <a href="https://spool-web-james-projects.unkey.app/"><strong>Visit Spool</strong></a>
+  &nbsp; · &nbsp;
   <a href="https://github.com/perkinsjr/spool/releases/latest/download/Spool-macOS-arm64.zip"><strong>Download for Mac</strong></a>
   &nbsp; · &nbsp;
   <a href="https://github.com/perkinsjr/spool/releases/latest/download/Spool-Setup-x64.exe"><strong>Windows x64</strong></a>

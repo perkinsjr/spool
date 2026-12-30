@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://spool-web-james-projects.unkey.app/sitemap.xml

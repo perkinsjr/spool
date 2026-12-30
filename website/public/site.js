@@ -35,11 +35,14 @@ const viewer = document.querySelector('.viewer');
 const viewport = viewer.querySelector('.viewer-body');
 const enlarged = viewer.querySelector('img');
 const zoomButton = viewer.querySelector('.magnify');
+choices[0].dataset.srcset = capture.srcset;
 let requested = choices[0];
 
 async function show(choice) {
   requested = choice;
   const next = new Image();
+  next.sizes = capture.sizes;
+  next.srcset = choice.dataset.srcset;
   next.src = choice.href;
   screenLink.setAttribute('aria-busy', 'true');
   try {
@@ -55,7 +58,9 @@ async function show(choice) {
 
   for (const link of choices) link.removeAttribute('aria-current');
   choice.setAttribute('aria-current', 'true');
-  capture.src = screenLink.href = choice.href;
+  capture.srcset = next.srcset;
+  capture.src = choice.href;
+  screenLink.href = choice.href;
   capture.alt = choice.dataset.alt;
   screenLink.setAttribute('aria-label', 'Enlarge the ' + choice.textContent.trim() + ' screenshot');
   caption.textContent = choice.dataset.caption;
