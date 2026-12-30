@@ -1,0 +1,24 @@
+{
+	admin off
+	persist_config off
+	auto_https off
+	grace_period 5s
+}
+
+:{$PORT:8080} {
+	root * /srv
+	encode zstd gzip
+	header {
+		-Server
+		Content-Security-Policy "default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+	}
+	@assets path /images/* /fonts/*
+	header @assets Cache-Control "public, max-age=86400, stale-while-revalidate=604800"
+	@page path / /index.html *.css *.js
+	header @page Cache-Control "no-cache"
+	respond /healthz "OK" 200
+	file_server
+}
