@@ -1,8 +1,45 @@
 import AVFoundation
+import Libavcodec
+import Libavformat
 import Testing
 @testable import Spool
 
 @MainActor @Suite struct AirPlayTests {
+    @Test func repairsOnlyCompleteVersionZeroHEVCRecords() {
+        func normalized(_ input: [UInt8]) -> [UInt8] {
+            var copy = input
+            copy.withUnsafeMutableBufferPointer { AirPlaySource.normalizeLegacyHEVC($0) }
+            return copy
+        }
+        // A Main 10 configuration with three length-prefixed parameter sets.
+        var legacy: [UInt8] = [
+            0, 0x22, 0x20, 0, 0, 0, 0x90, 0, 0, 0, 0, 0, 120,
+            0xf0, 0, 0xfc, 0xfd, 0xfa, 0xfa, 0, 0, 0x0f, 3
+        ]
+        for type: UInt8 in [32, 33, 34] {
+            legacy += [type | 0x80, 0, 1, 0, 3, type << 1, 1, 0x80]
+        }
+        var standard = legacy
+        standard[0] = 1
+        #expect(normalized(legacy) == standard)
+        #expect(normalized(standard) == standard)
+        for length in legacy.indices {
+            let partial = Array(legacy.prefix(length))
+            #expect(normalized(partial) == partial)
+        }
+        for (offset, value) in [(0, 2), (13, 0), (21, 2), (22, 2), (25, 0xff), (26, 0xff), (28, 0), (29, 0)] {
+            var invalid = legacy
+            invalid[offset] = UInt8(value)
+            #expect(normalized(invalid) == invalid)
+        }
+        var missingPPS = Array(legacy.dropLast(8))
+        missingPPS[22] = 2
+        #expect(normalized(missingPPS) == missingPPS)
+        var annexB = legacy
+        annexB.replaceSubrange(0..<4, with: [0, 0, 0, 1])
+        #expect(normalized(annexB) == annexB)
+    }
+
     @Test func matchesLanguagesAcrossPlayersWithoutAssumingIdenticalTrackIDs() {
         let local = [MediaTrack(id: "1", label: "English", language: "eng"),
                      MediaTrack(id: "2", label: "Spanish", language: "spa")]
@@ -47,6 +84,39 @@ import Testing
     }
 
     // The optional integration clips are synthetic. No test selects an AirPlay receiver.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["SPOOL_AIRPLAY_FIXTURES"] != nil))
+    func opensLegacyHEVCInApplePlayerWithoutChangingOriginal() async throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPOOL_AIRPLAY_FIXTURES"]))
+        let fixture = directory.appendingPathComponent("hevc.mkv")
+        // Locate the real codec configuration rather than assuming a particular
+        // byte offset or depending on a specific encoder's output.
+        var input: UnsafeMutablePointer<AVFormatContext>?
+        defer { avformat_close_input(&input) }
+        try #require(avformat_open_input(&input, fixture.path, av_find_input_format("matroska"), nil) >= 0)
+        let context = try #require(input)
+        try #require(context.pointee.nb_streams > 0)
+        let video = try #require(context.pointee.streams[0]?.pointee.codecpar?.pointee)
+        try #require(video.codec_id == AV_CODEC_ID_HEVC && video.extradata_size > 23)
+        let header = Data(bytes: try #require(video.extradata), count: Int(video.extradata_size))
+        try #require(header.first == 1)
+        var bytes = try Data(contentsOf: fixture)
+        let record = try #require(bytes.range(of: header))
+        bytes[record.lowerBound] = 0
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mkv")
+        try bytes.write(to: file, options: .withoutOverwriting)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let source = try await AirPlaySource.prepare(file) { _ in }
+        let playback = try await AirPlayPlayback(source: source, continuing: nil, silent: true)
+        defer { playback.stop() }
+        playback.start(at: 1, paused: true, settings: PlaybackSettings())
+        for _ in 0..<120 where playback.position == nil && !playback.failed {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(playback.position != nil && !playback.failed)
+        #expect(playback.player.isMuted && playback.player.rate == 0 && !playback.player.allowsExternalPlayback)
+        #expect(try Data(contentsOf: file) == bytes)
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["SPOOL_AIRPLAY_FIXTURES"] != nil))
     func skipsIncompatibleTracksAndCancelsPreparation() async throws {
         let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["SPOOL_AIRPLAY_FIXTURES"]))

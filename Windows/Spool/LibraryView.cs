@@ -390,7 +390,7 @@ internal sealed partial class MainWindow
             IsEnabled=!Program.CompatibilityRuntime,Foreground=Soft };
         software.IsCheckedChanged += (_,_) => { State.SoftwareVideo=software.IsChecked == true; session.Save(false); };
         var video=Setting(software,"Try this if a video has sound but no picture. The change applies the next time you open a video.");
-        var about=Stack(11,Txt("Spool for Windows  ·  1.7.0",16,Ink,SemiBold),
+        var about=Stack(11,Txt("Spool for Windows  ·  1.7.1",16,Ink,SemiBold),
             Copy("Search uses Cinemeta and Internet Archive. Opening a title queries Torrentio. When connected, Spool checks torrent hashes with TorBox. Only download media you have permission to use.",Dim),
             Row(10,Btn("Keyboard shortcuts",Shortcuts,"pc"),Btn("Acknowledgements",Notices,"file","ghost",Soft)));
         return Stack(23,Heading("Settings"),Box(access,Gradient((0,"#2E2121"),(.55,"#181A20")),20,14,Rim),

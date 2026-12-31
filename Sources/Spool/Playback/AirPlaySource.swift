@@ -49,6 +49,37 @@ final class AirPlaySource: Sendable {
             AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue
         ])
     }
+
+    /// Some MKVs store a version-1 HEVC decoder configuration with a zero
+    /// version byte. The MP4 writer otherwise emits an empty hvcC box. Only
+    /// repair a complete record, never an Annex B stream or a partial header.
+    static func normalizeLegacyHEVC(_ bytes: UnsafeMutableBufferPointer<UInt8>) {
+        guard bytes.count >= 23, bytes[0] == 0,
+              !(bytes[1] == 0 && (bytes[2] == 1 || (bytes[2] == 0 && bytes[3] == 1))),
+              bytes[13] & 0xf0 == 0xf0, bytes[15] & 0xfc == 0xfc, bytes[16] & 0xfc == 0xfc,
+              bytes[17] & 0xf8 == 0xf8, bytes[18] & 0xf8 == 0xf8, bytes[21] & 3 != 2 else { return }
+
+        // Each array contains length-prefixed NAL units. Require the video,
+        // sequence and picture parameter sets needed to initialize the decoder.
+        var missing: Set<UInt8> = [32, 33, 34]
+        var offset = 23
+        for _ in 0..<Int(bytes[22]) {
+            guard offset + 3 <= bytes.count, bytes[offset] & 0x40 == 0 else { return }
+            let type = bytes[offset] & 0x3f
+            let count = Int(bytes[offset + 1]) << 8 | Int(bytes[offset + 2])
+            offset += 3
+            for _ in 0..<count {
+                guard offset + 2 <= bytes.count else { return }
+                let length = Int(bytes[offset]) << 8 | Int(bytes[offset + 1])
+                offset += 2
+                guard length > 2, offset + length <= bytes.count,
+                      bytes[offset] >> 1 == type, bytes[offset + 1] & 7 != 0 else { return }
+                missing.remove(type)
+                offset += length
+            }
+        }
+        if missing.isEmpty && offset == bytes.count { bytes[0] = 1 }
+    }
 }
 
 /// Copy compressed streams into an MP4 container using the libraries already linked
@@ -97,8 +128,12 @@ private enum MatroskaRemux {
             } else {
                 guard avcodec_parameters_copy(copy.pointee.codecpar, codec) >= 0 else { throw writeError }
             }
-            // HEVC in a QuickTime-compatible sample entry uses the FourCC "hvc1".
-            copy.pointee.codecpar.pointee.codec_tag = id == AV_CODEC_ID_HEVC ? 0x31637668 : 0
+            // Only touch the output's private copy of the codec parameters.
+            let parameters = copy.pointee.codecpar.pointee
+            if id == AV_CODEC_ID_HEVC, let data = parameters.extradata, parameters.extradata_size > 0 {
+                AirPlaySource.normalizeLegacyHEVC(.init(start: data, count: Int(parameters.extradata_size)))
+            }
+            copy.pointee.codecpar.pointee.codec_tag = id == AV_CODEC_ID_HEVC ? 0x31637668 : 0 // hvc1
             copy.pointee.time_base = stream.pointee.time_base
             copy.pointee.avg_frame_rate = stream.pointee.avg_frame_rate
             copy.pointee.disposition = stream.pointee.disposition & AV_DISPOSITION_DEFAULT
